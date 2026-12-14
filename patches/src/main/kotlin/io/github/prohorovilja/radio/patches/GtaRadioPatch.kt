@@ -6,6 +6,23 @@ import app.morphe.patcher.patch.Compatibility
 import app.morphe.patcher.patch.patch
 import app.morphe.patcher.patch.resourceXml
 
+internal val radioCompatibility = Compatibility(
+        name = "YouTube Music",
+        packageName = "com.google.android.apps.youtube.music",
+        apkFileType = ApkFileType.APK_REQUIRED,
+        appIconColor = 0xFF0000,
+        targets = listOf(
+            AppTarget(version = "9.50.51", minSdk = 28, isExperimental = true),
+            AppTarget(version = "9.49.54", minSdk = 28, isExperimental = true),
+            AppTarget(version = "9.44.56", minSdk = 26, isExperimental = true),
+            AppTarget(version = "9.35.54", minSdk = 26, isExperimental = true),
+            AppTarget(version = "9.15.51", minSdk = 26, isExperimental = true),
+        ),
+    )
+internal val radioExtensionPatch = patch {
+    extendWith("extensions/extension.mpe")
+}
+
 private const val RADIO_ACTIVITY = "io.github.prohorovilja.radio.gta.GtaRadioActivity"
 private const val RADIO_KEY = "adaptive_gta_radio_directory"
 
@@ -15,22 +32,8 @@ val gtaRadioPatch = patch(
     description = "Adds an independent GTA VI station directory in YouTube Music Settings. Search stations, save playlist links and open them in the native player. Experimental.",
     default = false,
 ) {
-    compatibleWith(
-        Compatibility(
-            name = "YouTube Music",
-            packageName = "com.google.android.apps.youtube.music",
-            apkFileType = ApkFileType.APK_REQUIRED,
-            appIconColor = 0xFF0000,
-            targets = listOf(
-                AppTarget(version = "9.50.51", minSdk = 28, isExperimental = true),
-                AppTarget(version = "9.49.54", minSdk = 28, isExperimental = true),
-                AppTarget(version = "9.44.56", minSdk = 26, isExperimental = true),
-                AppTarget(version = "9.35.54", minSdk = 26, isExperimental = true),
-                AppTarget(version = "9.15.51", minSdk = 26, isExperimental = true),
-            ),
-        )
-    )
-    extendWith("extensions/extension.mpe")
+    compatibleWith(radioCompatibility)
+    dependsOn(radioExtensionPatch)
 
     // No dependency on other Morphe patch bundles, no playback or queue hooks.
     execute {
