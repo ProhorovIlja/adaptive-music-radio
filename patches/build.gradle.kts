@@ -10,17 +10,17 @@ plugins {
     alias(libs.plugins.animalsniffer)
 }
 
-group = "app.template"
+group = "io.github.prohorovilja.adaptiveradio"
 
 patches {
     // TODO: Update this section with your project details.
     about {
-        name = "UserXYZ Patches"
-        description = "Patches for apps I like"
-        source = "git@github.com:UserXYZ/morphe-patches.git"
-        author = "Awesome dev"
+        name = "Adaptive Music Radio"
+        description = "Experimental independent YouTube Music recommendations"
+        source = "git@github.com:ProhorovIlja/adaptive-music-radio.git"
+        author = "ProhorovIlja"
         contact = "na"
-        website = "na"
+        website = "https://github.com/ProhorovIlja/adaptive-music-radio"
         license = "GPLv3"
     }
 }
