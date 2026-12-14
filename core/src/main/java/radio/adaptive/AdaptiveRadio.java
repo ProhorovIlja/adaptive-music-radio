@@ -8,6 +8,34 @@ public final class AdaptiveRadio {
     private AdaptiveRadio() {}
     public enum Source { NATIVE, LAST_FM, LISTENBRAINZ, AUDIO, SPOTIFY, APPLE, DEEZER, TIDAL }
     public enum Feedback { LIKE, DISLIKE, COMPLETED, EARLY_SKIP, REPLAY }
+    public enum Mode { BALANCED, FAMILIAR, DISCOVERY, STATION_FAITHFUL, STATION_ADAPTIVE }
+
+    /** Per-request context; no timers, polling or writes to the native library. */
+    public static final class Context {
+        public final Mode mode;
+        private final List<Track> recent;
+        private final List<Track> station;
+        public Context(Mode mode,Collection<Track> recent,Collection<Track> station) {
+            this.mode=Objects.requireNonNull(mode);
+            this.recent=bounded(recent,100);
+            this.station=bounded(station,1000);
+        }
+        private static List<Track> bounded(Collection<Track> tracks,int max) {
+            Objects.requireNonNull(tracks);
+            List<Track> copy=new ArrayList<>();
+            for(Track t:tracks) {
+                if(copy.size()==max)break;
+                if(t!=null)copy.add(t);
+            }
+            return Collections.unmodifiableList(copy);
+        }
+        private boolean stationMember(Track t) {
+            for(Track credit:station) {
+                if(credit.playable()&&sameRecording(credit,t))return true;
+            }
+            return false;
+        }
+    }
     public static final class Track {
         public final String videoId, artist, title, recordingId, version;
         public final int durationSeconds;
@@ -88,7 +116,10 @@ public final class AdaptiveRadio {
             Candidate old=sources.get(c.source);
             if(old==null || c.rank<old.rank) sources.put(c.source,c);
             if(c.track.confidence>track.confidence ||
-                (c.track.confidence==track.confidence && c.track.videoId.compareTo(track.videoId)<0)) track=c.track;
+                (c.track.confidence==track.confidence &&
+                    ((!c.track.recordingId.isEmpty()&&track.recordingId.isEmpty()) ||
+                    (c.track.recordingId.isEmpty()==track.recordingId.isEmpty()&&
+                        c.track.videoId.compareTo(track.videoId)<0)))) track=c.track;
         }
         double relevance() {
             double sum=0, total=0;
@@ -129,25 +160,49 @@ public final class AdaptiveRadio {
     /** Rank only verified playable tracks; preserve exclusions and prefer a musically coherent sequence. */
     public static List<Track> rank(Track seed, Collection<Candidate> input, Profile profile,
                                   Collection<Track> protectedTracks, int requested, double discovery) {
+        return rank(seed,input,profile,protectedTracks,requested,discovery,
+            new Context(Mode.BALANCED,Collections.emptyList(),Collections.emptyList()));
+    }
+    public static List<Track> rank(Track seed,Collection<Candidate> input,Profile profile,
+                                   Collection<Track> protectedTracks,int requested,double discovery,
+                                   Context context) {
         Objects.requireNonNull(seed);Objects.requireNonNull(input);Objects.requireNonNull(profile);
+        Objects.requireNonNull(context);Objects.requireNonNull(protectedTracks);
         final int limit=Math.min(50,Math.max(0,requested));
-        final double explore=unit(discovery);
+        final double explore=context.mode==Mode.FAMILIAR?Math.min(.2,unit(discovery)):
+            context.mode==Mode.DISCOVERY?Math.max(.75,unit(discovery)):unit(discovery);
         Set<String> usedKeys=new HashSet<>(), usedIds=new HashSet<>();
         Set<String> usedText=new HashSet<>();
         remember(seed,usedKeys,usedIds,usedText);
         for(Track t:protectedTracks) remember(t,usedKeys,usedIds,usedText);
         Map<String,Evidence> grouped=new TreeMap<>();
         Map<String,Evidence> byVideo=new HashMap<>();
+        Map<String,Evidence> byText=new HashMap<>();
+        Map<String,Integer> recentArtists=new HashMap<>();
+        // Context recent list is newest first. Protect exact recordings for the whole window;
+        // use the most recent 12 tracks to reduce repeated artists without starving single-artist radio.
+        int recentIndex=0;
+        for(Track t:context.recent){
+            remember(t,usedKeys,usedIds,usedText);
+            if(recentIndex++<12){String a=norm(t.artist);recentArtists.put(a,recentArtists.getOrDefault(a,0)+1);}
+        }
         int count=0;
         for(Candidate c:input) {
             if(++count>2000) break;
             Track t=c.track;
             if(!t.playable() || profile.blocked(t) || usedKeys.contains(t.key()) ||
                usedIds.contains(t.videoId) || usedText.contains(textKey(t))) continue;
+            if(context.mode==Mode.STATION_FAITHFUL&&!context.stationMember(t))continue;
             Evidence e=byVideo.get(t.videoId);
-            if(e==null) e=grouped.get(t.key());
-            if(e==null) {e=new Evidence(t); grouped.put(t.key(),e);}
-            e.add(c);byVideo.put(t.videoId,e);
+            if(e!=null&&!sameRecording(e.track,t))continue;
+            if(e==null)e=grouped.get(t.key());
+            if(e!=null&&!sameRecording(e.track,t))continue;
+            if(e==null){
+                Evidence alias=byText.get(textKey(t));
+                if(alias!=null&&sameRecording(alias.track,t))e=alias;
+            }
+            if(e==null){e=new Evidence(t);grouped.put(t.key(),e);}
+            e.add(c);byVideo.put(t.videoId,e);byText.putIfAbsent(textKey(t),e);
         }
         List<Track> output=new ArrayList<>();
         Map<String,Integer> artists=new HashMap<>();
@@ -158,15 +213,19 @@ public final class AdaptiveRadio {
                 Track t=e.track;String artist=norm(t.artist);
                 if(usedIds.contains(t.videoId)||usedKeys.contains(t.key())||usedText.contains(textKey(t))) continue;
                 int repeats=artists.getOrDefault(artist,0);
-                if(repeats>=2 && i>=2) continue;
                 double anchor=cosine(seed.embedding,t.embedding);
                 double continuity=cosine(previous.embedding,t.embedding);
                 double relevance=e.relevance();
                 if(Double.isNaN(anchor)) anchor=relevance;
                 if(Double.isNaN(continuity)) continuity=relevance;
                 double novelty=profile.known(t)?1-explore:explore;
-                double score=.40*relevance+.22*anchor+.16*profile.affinity(t)+.14*continuity+.08*novelty
-                    -.12*repeats-(artist.equals(norm(previous.artist))?.16:0);
+                double affinity=profile.affinity(t);
+                double score=.40*relevance+.22*anchor+.16*affinity+.14*continuity+.08*novelty
+                    -.10*Math.min(4,repeats)-.025*Math.min(4,recentArtists.getOrDefault(artist,0))
+                    -(artist.equals(norm(previous.artist))?.16:0);
+                if(context.mode==Mode.FAMILIAR)score+=.10*affinity;
+                if(context.mode==Mode.DISCOVERY)score+=.10*novelty;
+                if(context.mode==Mode.STATION_ADAPTIVE&&context.stationMember(t))score+=.14;
                 if(score>bestScore || (score==bestScore && best!=null && t.videoId.compareTo(best.track.videoId)<0)) {
                     best=e;bestScore=score;
                 }
