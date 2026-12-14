@@ -1,0 +1,26 @@
+# Manual test results — 2026-12-14
+
+Local OpenJDK 21.0.12; compiled using javac --release 8. Source copies were checked byte-for-byte against the repository Git blob hashes before/after compilation.
+
+```
+PASS 13 assertions
+PASS 12 provider assertions
+```
+
+25/25 offline assertions passed. The compiler emitted only warnings that Java 8 source/target are obsolete.
+
+| File | Tested Git blob SHA |
+|---|---|
+| AdaptiveRadio.java | c506ac39905b232c0a869723cd43abb75e7a6d05 |
+| RadioSession.java | ca6997b4537bae8202c117520df9bf5468bcf30f |
+| ProviderCatalog.java | 0ab0d0f30e89b0f72d821a89eaa0a0b3ebcd2dd9 |
+| AdaptiveRadioTest.java | ede9ee8c2fd609d78d4024636c1ee4252a14dbc4 |
+| ProviderCatalogTest.java | 919223511177c9b765e50bfd30b9bc2675880f74 |
+
+Coverage: source fusion, seed/duplicate exclusion, recording-version matching, confidence filtering, dislike blocking, manual-item exclusion, radio-only gating, disabled-by-default behavior, single-use and superseded queue requests, opt-in networking, URL encoding, provider response parsing, raw score handling, ambiguous track rejection, provider error isolation and deadlines.
+
+Not tested: Android SDK compilation, live provider authentication or availability, YouTube Music native track resolution, actual queue operations, patcher fingerprints, patch combination compatibility, device playback, or listening-quality improvement. The Android transport is not included in the JVM test run.
+
+Upstream integration reference inspected: MorpheApp/morphe-patches main commit [38d767448dfaec76a5d4d8ef1a007f958bdcb8d9](https://github.com/MorpheApp/morphe-patches/commit/38d767448dfaec76a5d4d8ef1a007f958bdcb8d9), 2026-12-14. Current upstream source differs from the original queue filter PR, so implementation must target the exact selected revision.
+
+No GitHub Actions run was intentionally initiated. This is not a release or installable patch.
