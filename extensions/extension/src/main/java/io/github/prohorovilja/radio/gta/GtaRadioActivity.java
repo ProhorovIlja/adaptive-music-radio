@@ -16,6 +16,9 @@ import java.util.Locale;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.LinkedHashSet;
+import java.util.Set;
+import java.util.Collections;
 
 /** Private, in-app directory. No audio extraction, scheduled refresh or external account access. */
 public final class GtaRadioActivity extends Activity {
@@ -23,7 +26,7 @@ public final class GtaRadioActivity extends Activity {
     private SharedPreferences prefs;
     private String filter="";
     private String category="All";
-    private static final String[] CATEGORIES={"All","Music","Hidden","Talk","Soundtracks"};
+    private static final String[] CATEGORIES={"All","Favorites","Music","Hidden","Talk","Soundtracks"};
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         prefs=getSharedPreferences("adaptive_gta_radio",MODE_PRIVATE);
@@ -63,6 +66,7 @@ public final class GtaRadioActivity extends Activity {
     private int dp(int value){return Math.round(value*getResources().getDisplayMetrics().density);}
     private boolean matches(StationCatalog.Station s){
         boolean kind=category.equals("All")||
+            (category.equals("Favorites")&&prefs.getBoolean("favorite_"+s.id,false))||
             (category.equals("Music")&&s.kind==StationCatalog.Kind.MUSIC)||
             (category.equals("Hidden")&&s.kind==StationCatalog.Kind.HIDDEN)||
             (category.equals("Talk")&&s.kind==StationCatalog.Kind.TALK)||
@@ -92,6 +96,7 @@ public final class GtaRadioActivity extends Activity {
         actions.addAll(Arrays.asList("Find station playlists","Find radio mixes",
             has?"Change saved playlist":"Save a YouTube Music playlist"));
         if(has)actions.add("Remove saved playlist");
+        actions.add(prefs.getBoolean("favorite_"+s.id,false)?"Remove favorite station":"Favorite station");
         actions.add("Source / credits");
         String[] options=actions.toArray(new String[0]);
         new AlertDialog.Builder(this).setTitle(s.name).setItems(options,(dialog,index)->{
@@ -105,7 +110,9 @@ public final class GtaRadioActivity extends Activity {
             else if(choice.equals("Find station playlists"))searchNative(s.query);
             else if(choice.equals("Find radio mixes"))searchNative(s.mixQuery());
             else if(choice.equals("Remove saved playlist")){prefs.edit().remove(s.id).apply();render();}
-            else if(choice.equals("Source / credits"))openExternal(s.source);
+            else if(choice.equals("Favorite station")||choice.equals("Remove favorite station")){
+                prefs.edit().putBoolean("favorite_"+s.id,choice.equals("Favorite station")).apply();render();
+            }else if(choice.equals("Source / credits"))openExternal(s.source);
             else editPlaylist(s,saved);
         }).setNegativeButton("Cancel",null).show();
     }
@@ -125,15 +132,12 @@ public final class GtaRadioActivity extends Activity {
         loading.show();
         Thread request=new Thread(()->{
             try {
-                List<String> tracks=CreditedTracks.forStation(s);
+                List<CreditedTracks.Song> tracks=CreditedTracks.forStation(s);
                 runOnUiThread(()->{
                     if(isFinishing()||isDestroyed()||!loading.isShowing())return;
                     loading.dismiss();
                     if(tracks.isEmpty()){Toast.makeText(this,"No credited songs found for this station.",Toast.LENGTH_LONG).show();return;}
-                    String[] items=tracks.toArray(new String[0]);
-                    new AlertDialog.Builder(this).setTitle(s.name+" — "+items.length+" credited songs")
-                        .setItems(items,(d,i)->searchNative(items[i]))
-                        .setNegativeButton("Close",null).show();
+                    showCreditedSongs(s,tracks);
                 });
             }catch(Exception e){
                 runOnUiThread(()->{
@@ -146,6 +150,124 @@ public final class GtaRadioActivity extends Activity {
         loading.setOnCancelListener(d->request.interrupt());
         loading.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener(v->{request.interrupt();loading.dismiss();});
         request.start();
+    }
+    private void showCreditedSongs(StationCatalog.Station s,List<CreditedTracks.Song> tracks){
+        LinearLayout layout=new LinearLayout(this);layout.setOrientation(LinearLayout.VERTICAL);
+        layout.setPadding(dp(12),0,dp(12),0);
+        EditText search=new EditText(this);search.setSingleLine(true);search.setHint("Filter credited songs");
+        layout.addView(search);
+        ListView list=new ListView(this);layout.addView(list,new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,dp(350)));
+        List<CreditedTracks.Song> shown=new ArrayList<>(tracks);
+        ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_list_item_1,new ArrayList<>());
+        list.setAdapter(adapter);
+        Runnable refresh=()->{
+            shown.clear();adapter.clear();
+            String q=search.getText().toString().toLowerCase(Locale.ROOT);
+            for(CreditedTracks.Song track:tracks)if(track.label().toLowerCase(Locale.ROOT).contains(q)){
+                shown.add(track);adapter.add(track.label());
+            }
+            adapter.notifyDataSetChanged();
+        };
+        search.addTextChangedListener(new TextWatcher(){
+            public void beforeTextChanged(CharSequence t,int a,int b,int c){}
+            public void onTextChanged(CharSequence t,int a,int b,int c){refresh.run();}
+            public void afterTextChanged(Editable e){}
+        });
+        refresh.run();
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle(s.name+" — "+tracks.size()+" credited songs")
+            .setView(layout).setPositiveButton("Build native queue",(d,w)->chooseBatch(s,tracks))
+            .setNegativeButton("Close",null).create();
+        list.setOnItemClickListener((parent,view,position,id)->{
+            CreditedTracks.Song track=shown.get(position);dialog.dismiss();chooseSong(track);
+        });
+        dialog.show();
+    }
+    private void chooseSong(CreditedTracks.Song track){
+        String[] options={"Find exact native song","Search YouTube Music","Start native song radio (after opening song)"};
+        new AlertDialog.Builder(this).setTitle(track.label())
+            .setMessage("Open individual songs to use YouTube Music's own thumbs-up, library, playlist and radio controls. Liking a continuous mix does not like its individual tracks.")
+            .setItems(options,(d,i)->{
+                if(i==0&&NativeSongs.available())resolveOne(track);else searchNative(track.artist+" "+track.title);
+            }).setNegativeButton("Cancel",null).show();
+    }
+    private void resolveOne(CreditedTracks.Song song){
+        runRequest("Find exact native song",()->{
+            List<NativeSongs.Match> matches=NativeSongs.find(song.artist,song.title);
+            return ()->{
+                if(matches.isEmpty()){offerSearch(song);return;}
+                String[] labels=new String[matches.size()];
+                for(int i=0;i<labels.length;i++)labels[i]=matches.get(i).label()+" ["+matches.get(i).id+"]";
+                new AlertDialog.Builder(this).setTitle("Matching native song candidates")
+                    .setMessage("Metadata matches; recording version and regional playback are not guaranteed.")
+                    .setItems(labels,(d,i)->openNative(new Intent(Intent.ACTION_VIEW,
+                        Uri.parse("https://music.youtube.com/watch?v="+matches.get(i).id))))
+                    .setNeutralButton("Search instead",(d,w)->searchNative(song.label()))
+                    .setNegativeButton("Cancel",null).show();
+            };
+        },()->offerSearch(song));
+    }
+    private void offerSearch(CreditedTracks.Song song){
+        new AlertDialog.Builder(this).setMessage("No unambiguous exact match. Search manually rather than play a different recording.")
+            .setPositiveButton("Search",(d,w)->searchNative(song.label())).setNegativeButton("Cancel",null).show();
+    }
+    private void chooseBatch(StationCatalog.Station station,List<CreditedTracks.Song> tracks){
+        if(!NativeSongs.available()){
+            new AlertDialog.Builder(this).setMessage("Native resolver unavailable in this Morphe build. Use a saved playlist or the community playlist import.")
+                .setPositiveButton("Station options",(d,w)->showStation(station)).setNegativeButton("Cancel",null).show();return;
+        }
+        List<CreditedTracks.Song> order=new ArrayList<>(tracks);
+        new AlertDialog.Builder(this).setTitle("Station order")
+            .setItems(new String[]{"Credit order","Shuffle credited songs"},(d,w)->{
+                if(w==1)Collections.shuffle(order);
+                int batches=(order.size()+24)/25;
+                String[] labels=new String[batches];
+                for(int i=0;i<batches;i++)labels[i]="Songs "+(i*25+1)+"–"+Math.min(order.size(),(i+1)*25)+" of "+order.size();
+                new AlertDialog.Builder(this).setTitle("Choose a native playback batch")
+                    .setItems(labels,(x,i)->buildBatch(station,new ArrayList<>(
+                        order.subList(i*25,Math.min(order.size(),(i+1)*25)))))
+                    .setNegativeButton("Cancel",null).show();
+            }).setNegativeButton("Cancel",null).show();
+    }
+    private void buildBatch(StationCatalog.Station station,List<CreditedTracks.Song> songs){
+        runRequest("Match up to "+songs.size()+" station songs",()->{
+            Set<String> ids=new LinkedHashSet<>();
+            List<CreditedTracks.Song> missing=new ArrayList<>();
+            for(CreditedTracks.Song song:songs){
+                if(Thread.currentThread().isInterrupted())throw new InterruptedException();
+                List<NativeSongs.Match> matches=NativeSongs.find(song.artist,song.title);
+                if(matches.size()==1)ids.add(matches.get(0).id);else missing.add(song);
+            }
+            List<String> ordered=new ArrayList<>(ids);
+            if(ordered.isEmpty())return ()->new AlertDialog.Builder(this).setMessage("No unambiguous matches in this batch.")
+                .setPositiveButton("Review songs",(d,w)->showCreditedSongs(station,songs)).setNegativeButton("Close",null).show();
+            String url=NativeSongs.queueUrl(ordered);
+            return ()->new AlertDialog.Builder(this).setTitle(station.name)
+                .setMessage(ordered.size()+" distinct song IDs matched; "+missing.size()+" unresolved or ambiguous credits. Playback availability is not verified. Open the native queue to like songs or use library controls.")
+                .setPositiveButton("Play native queue",(d,w)->openNative(new Intent(Intent.ACTION_VIEW,Uri.parse(url))))
+                .setNeutralButton("Review unmatched",(d,w)->showCreditedSongs(station,missing))
+                .setNegativeButton("Cancel",null).show();
+        },()->new AlertDialog.Builder(this).setMessage("Native queue could not be built. No existing queue was modified.")
+            .setPositiveButton("Review songs",(d,w)->showCreditedSongs(station,songs)).setNegativeButton("Close",null).show());
+    }
+    private interface RequestWork {Runnable run()throws Exception;}
+    private void runRequest(String title,RequestWork work,Runnable failure){
+        AlertDialog loading=new AlertDialog.Builder(this).setTitle(title)
+            .setMessage("Resolving music through Morphe's existing YouTube Music search. Cancel to leave your current playback unchanged.")
+            .setNegativeButton("Cancel",null).create();
+        loading.show();
+        Thread worker=new Thread(()->{
+            Runnable action;
+            try{action=work.run();}catch(Exception|LinkageError e){action=failure;}
+            Runnable result=action;
+            runOnUiThread(()->{
+                if(isFinishing()||isDestroyed()||!loading.isShowing())return;
+                loading.dismiss();result.run();
+            });
+        },"gta-native-request");
+        loading.setOnCancelListener(d->worker.interrupt());
+        loading.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener(v->{worker.interrupt();loading.dismiss();});
+        worker.start();
     }
     private void editPlaylist(StationCatalog.Station station,String current){
         EditText input=new EditText(this);input.setSingleLine(true);
