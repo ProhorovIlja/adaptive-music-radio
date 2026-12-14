@@ -14,6 +14,7 @@ import org.json.*;
 import radio.adaptive.AdaptiveRadio;
 import radio.adaptive.ProviderCatalog;
 import radio.adaptive.AndroidJsonTransport;
+import radio.adaptive.NativeLink;
 
 /**
  * Explicit, foreground radio builder. Playback, likes and playlists stay in the host app.
@@ -21,11 +22,13 @@ import radio.adaptive.AndroidJsonTransport;
  */
 public final class AdaptiveRadioActivity extends Activity {
     private static final String[] MODES={"Balanced","Familiar","Discovery"};
-    private EditText artist,title,key;
+    private EditText artist,title,key,link;
+    private CheckBox avoidRecent,widePool;
     private Spinner mode;
     private SharedPreferences prefs;
     private final AdaptiveRadio.Profile profile=new AdaptiveRadio.Profile();
     private JSONArray feedback=new JSONArray();
+    private Thread activeRequest;
 
     @Override public void onCreate(Bundle saved){
         super.onCreate(saved);
@@ -43,10 +46,16 @@ public final class AdaptiveRadioActivity extends Activity {
         title=new EditText(this);title.setSingleLine(true);title.setHint("Seed song title");
         artist.setText(getIntent().getStringExtra("artist"));title.setText(getIntent().getStringExtra("title"));
         form.addView(artist);form.addView(title);
+        link=new EditText(this);link.setSingleLine(true);link.setHint("Or paste a YouTube Music song link");
+        String seedId=getIntent().getStringExtra("seed_id");
+        if(NativeLink.validId(seedId))link.setText("https://music.youtube.com/watch?v="+seedId);
+        form.addView(link);
         mode=new Spinner(this);
         ArrayAdapter<String> modes=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,MODES);
         modes.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         mode.setAdapter(modes);form.addView(mode);
+        avoidRecent=new CheckBox(this);avoidRecent.setText("Avoid recently opened queue songs");avoidRecent.setChecked(true);form.addView(avoidRecent);
+        widePool=new CheckBox(this);widePool.setText("Expand native candidate pool (extra lookup)");widePool.setChecked(false);form.addView(widePool);
         key=new EditText(this);key.setSingleLine(true);
         key.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
         key.setHint("Optional Last.fm API key (this session only)");key.setSaveEnabled(false);form.addView(key);
@@ -57,15 +66,18 @@ public final class AdaptiveRadioActivity extends Activity {
         start.setOnClickListener(v->findSeed());form.addView(start);
         Button reset=new Button(this);reset.setText("Clear local recommendation preferences");
         reset.setOnClickListener(v->new AlertDialog.Builder(this).setMessage("Remove only this patch's local preference history? YouTube Music likes will not change.")
-            .setPositiveButton("Clear",(d,w)->{profile.clear();feedback=new JSONArray();prefs.edit().remove("feedback").apply();})
+            .setPositiveButton("Clear",(d,w)->{profile.clear();feedback=new JSONArray();prefs.edit().remove("feedback").remove("recent_queues").apply();})
             .setNegativeButton("Cancel",null).show());form.addView(reset);
         Button back=new Button(this);back.setText("Back");back.setOnClickListener(v->finish());form.addView(back);
         ScrollView scroll=new ScrollView(this);scroll.addView(form);setContentView(scroll);
     }
     private void findSeed(){
         String a=artist.getText().toString().trim(),t=title.getText().toString().trim();
-        if(a.isEmpty()||t.isEmpty()||a.length()>300||t.length()>300){
-            Toast.makeText(this,"Enter the artist and song title.",Toast.LENGTH_SHORT).show();return;
+        String pasted=link.getText().toString().trim();
+        String id=NativeLink.videoId(pasted);
+        if(!pasted.isEmpty()&&id==null){message("Paste one valid YouTube song link.");return;}
+        if(id==null&&(a.isEmpty()||t.isEmpty()||a.length()>300||t.length()>300)){
+            Toast.makeText(this,"Enter the artist and song title, or a song link.",Toast.LENGTH_SHORT).show();return;
         }
         if(!NativeSongs.available()){
             new AlertDialog.Builder(this).setMessage("Morphe's native web music adapter is unavailable in this build. No queue was changed.")
@@ -73,6 +85,20 @@ public final class AdaptiveRadioActivity extends Activity {
         }
         String apiKey=key.getText().toString().trim();
         int choice=mode.getSelectedItemPosition();
+        boolean expand=widePool.isChecked();
+        List<AdaptiveRadio.Track> recent=avoidRecent.isChecked()?loadRecent():Collections.emptyList();
+        if(id!=null){
+            request("Read shared song",()->{
+                NativeSongs.RadioPage page=NativeSongs.radioPage(id);
+                return ()->{
+                    if(page.seed==null){message("The native radio response did not identify this song. Enter its artist and title instead.");return;}
+                    new AlertDialog.Builder(this).setTitle("Build radio from "+page.seed.label())
+                        .setPositiveButton("Build",(d,w)->build(page.seed,apiKey,choice,page,expand,recent))
+                        .setNegativeButton("Cancel",null).show();
+                };
+            },()->message("Could not read the shared song. Try artist and title."));
+            return;
+        }
         request("Find seed",()->{
             List<NativeSongs.Match> matches=NativeSongs.find(a,t);
             return ()->{
@@ -80,23 +106,35 @@ public final class AdaptiveRadioActivity extends Activity {
                 String[] labels=new String[matches.size()];
                 for(int i=0;i<labels.length;i++)labels[i]=matches.get(i).label()+" ["+matches.get(i).id+"]";
                 new AlertDialog.Builder(this).setTitle("Choose the seed recording")
-                    .setItems(labels,(d,i)->build(matches.get(i),apiKey,choice))
+                    .setItems(labels,(d,i)->build(matches.get(i),apiKey,choice,null,expand,recent))
                     .setNegativeButton("Cancel",null).show();
             };
         },()->message("Seed lookup failed. Native playback was not changed."));
     }
     private static AdaptiveRadio.Track track(NativeSongs.Match m){
         // Metadata and ID from music results; server playback/region checks remain authoritative.
-        return new AdaptiveRadio.Track(m.id,m.artist,m.title,"","",0,true,.90,null);
+        return new AdaptiveRadio.Track(m.id,m.artist,m.title,"","",m.seconds,true,.90,null);
     }
-    private void build(NativeSongs.Match selected,String apiKey,int choice){
+    private void build(NativeSongs.Match selected,String apiKey,int choice,NativeSongs.RadioPage prefetched,
+                       boolean expand,List<AdaptiveRadio.Track> recent){
         request("Build recommendations",()->{
             AdaptiveRadio.Track seed=track(selected);
             List<AdaptiveRadio.Candidate> candidates=new ArrayList<>();
             int nativeCount=0,externalCount=0;
             try{
-                for(NativeSongs.Match m:NativeSongs.radio(selected.id)){
-                    candidates.add(new AdaptiveRadio.Candidate(track(m),AdaptiveRadio.Source.NATIVE,++nativeCount,Double.NaN));
+                List<NativeSongs.Match> primary=prefetched!=null?prefetched.candidates:NativeSongs.radio(selected.id);
+                Set<String> seen=new HashSet<>();seen.add(selected.id);
+                for(NativeSongs.Match m:primary){
+                    if(seen.add(m.id))candidates.add(new AdaptiveRadio.Candidate(track(m),AdaptiveRadio.Source.NATIVE,++nativeCount,Double.NaN));
+                }
+                // A related-song expansion stays a single NATIVE source. It gets a lower rank
+                // than the seed's own radio to avoid artificial source agreement and drift.
+                if(expand&&!primary.isEmpty()&&!Thread.currentThread().isInterrupted()){
+                    NativeSongs.Match anchor=primary.get(0);
+                    for(NativeSongs.Match m:NativeSongs.radio(anchor.id)){
+                        if(nativeCount>=100)break;
+                        if(seen.add(m.id))candidates.add(new AdaptiveRadio.Candidate(track(m),AdaptiveRadio.Source.NATIVE,++nativeCount+20,Double.NaN));
+                    }
                 }
             }catch(Exception|LinkageError e){
                 if(Thread.currentThread().isInterrupted())throw new InterruptedException();
@@ -121,7 +159,7 @@ public final class AdaptiveRadioActivity extends Activity {
             AdaptiveRadio.Mode selectedMode=choice==1?AdaptiveRadio.Mode.FAMILIAR:
                 choice==2?AdaptiveRadio.Mode.DISCOVERY:AdaptiveRadio.Mode.BALANCED;
             List<AdaptiveRadio.Track> ranked=AdaptiveRadio.rank(seed,candidates,profile,
-                Collections.emptyList(),24,.45,new AdaptiveRadio.Context(selectedMode,Collections.emptyList(),Collections.emptyList()));
+                Collections.emptyList(),24,.45,new AdaptiveRadio.Context(selectedMode,recent,Collections.emptyList()));
             int n=nativeCount,e=externalCount;
             return ()->showResults(seed,ranked,n,e);
         },()->message("Recommendation lookup failed. Try the ordinary native song radio instead."));
@@ -157,19 +195,44 @@ public final class AdaptiveRadioActivity extends Activity {
             for(AdaptiveRadio.Track t:ranked)if(ids.size()<25)ids.add(t.videoId);
             String url=NativeSongs.queueUrl(new ArrayList<>(ids));
             return ()->new AlertDialog.Builder(this).setMessage("Open "+ids.size()+" individual song IDs in YouTube Music? Use the native Like and Save controls after playback starts.")
-                .setPositiveButton("Play",(d,w)->openNative(url)).setNegativeButton("Cancel",null).show();
+                .setPositiveButton("Play",(d,w)->{if(openNative(url))rememberQueue(seed,ranked);}).setNegativeButton("Cancel",null).show();
         },()->message("Could not create a native temporary queue. Your existing queue was not modified."));
     }
-    private void openNative(String url){
+    private boolean openNative(String url){
         try{
             Intent intent=new Intent(Intent.ACTION_VIEW,Uri.parse(url)).setPackage(getPackageName());
             android.content.pm.ResolveInfo info=getPackageManager().resolveActivity(intent,0);
             if(info==null||info.activityInfo==null||getClass().getName().equals(info.activityInfo.name))throw new IllegalStateException();
-            startActivity(intent);finish();
-        }catch(RuntimeException ex){message("This YouTube Music version did not accept the native playback link.");}
+            startActivity(intent);finish();return true;
+        }catch(RuntimeException ex){message("This YouTube Music version did not accept the native playback link.");return false;}
+    }
+    private List<AdaptiveRadio.Track> loadRecent(){
+        List<AdaptiveRadio.Track> result=new ArrayList<>();
+        try{
+            JSONArray arr=new JSONArray(prefs.getString("recent_queues","[]"));
+            for(int i=0;i<Math.min(arr.length(),75);i++){
+                JSONObject o=arr.getJSONObject(i);
+                AdaptiveRadio.Track t=new AdaptiveRadio.Track(o.getString("id"),o.getString("artist"),o.getString("title"),"","",0,true,.90,null);
+                if(t.playable())result.add(t);
+            }
+        }catch(Exception ignored){}
+        return result;
+    }
+    private void rememberQueue(AdaptiveRadio.Track seed,List<AdaptiveRadio.Track> ranked){
+        // Records only queue IDs handed to the native player, not proof of listening.
+        List<AdaptiveRadio.Track> all=new ArrayList<>();all.add(seed);all.addAll(ranked);all.addAll(loadRecent());
+        JSONArray arr=new JSONArray();Set<String> seen=new HashSet<>();
+        try{
+            for(AdaptiveRadio.Track t:all){
+                if(arr.length()>=75)break;
+                if(seen.add(t.videoId))arr.put(new JSONObject().put("id",t.videoId).put("artist",t.artist).put("title",t.title));
+            }
+            prefs.edit().putString("recent_queues",arr.toString()).apply();
+        }catch(JSONException ignored){}
     }
     private void loadFeedback(){
         try{
+            profile.clear();
             feedback=new JSONArray(prefs.getString("feedback","[]"));
             int from=Math.max(0,feedback.length()-300);
             for(int i=from;i<feedback.length();i++){
@@ -187,8 +250,9 @@ public final class AdaptiveRadioActivity extends Activity {
                 JSONObject old=feedback.optJSONObject(i);
                 if(old!=null&&!t.videoId.equals(old.optString("id")))updated.put(old);
             }
-            updated.put(row);feedback=updated;profile.observe(t,f);
+            updated.put(row);feedback=updated;
             prefs.edit().putString("feedback",feedback.toString()).apply();
+            loadFeedback();
         }catch(JSONException ex){message("Could not save local preference.");}
     }
     private interface Work{Runnable run()throws Exception;}
@@ -205,9 +269,12 @@ public final class AdaptiveRadioActivity extends Activity {
                 loading.dismiss();action.run();
             });
         },"adaptive-radio-request");
+        if(activeRequest!=null)activeRequest.interrupt();
+        activeRequest=thread;
         loading.setOnCancelListener(d->thread.interrupt());
         loading.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener(v->{thread.interrupt();loading.dismiss();});
         thread.start();
     }
+    @Override protected void onDestroy(){if(activeRequest!=null)activeRequest.interrupt();super.onDestroy();}
     private void message(String text){new AlertDialog.Builder(this).setMessage(text).setPositiveButton("OK",null).show();}
 }
