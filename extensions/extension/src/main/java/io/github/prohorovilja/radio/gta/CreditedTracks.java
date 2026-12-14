@@ -22,6 +22,7 @@ final class CreditedTracks {
         JSONArray stations=cached.getJSONArray("stations");
         String expected=normalize(station.name);
         if(station.id.equals("vcrr"))expected="vicecityrapradio";
+        if(station.id.equals("circoloco"))expected="circolocorecords";
         for(int i=0;i<stations.length();i++){
             JSONObject row=stations.getJSONObject(i);
             String name=normalize(row.optString("name"));
