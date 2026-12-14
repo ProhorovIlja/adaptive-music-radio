@@ -1,6 +1,6 @@
 # Adaptive Music Radio — development status
 
-Independent research project for YouTube Music / Morphe. **Not an installable patch yet.** The portable Java recommendation and transaction core is implemented; Android bytecode integration, real provider transport, persistent feedback and APK verification are not implemented. No release or workflow has been initiated.
+Independent research project for YouTube Music / Morphe. **Not an installable patch yet.** The portable Java recommendation and transaction core is implemented; Android bytecode integration, native track resolution, persistent feedback and APK verification are not implemented. ProviderCatalog implements Last.fm and ListenBrainz request/response contracts, and AndroidJsonTransport implements bounded HTTPS JSON requests; live service and SDK tests remain outstanding. No release or workflow has been initiated.
 
 ## Build and test the core manually
 
@@ -40,4 +40,4 @@ java -cp out radio.adaptive.AdaptiveRadioTest
 - https://developer.spotify.com/documentation/web-api
 - https://developer.apple.com/documentation/applemusicapi
 
-All network providers are presently interfaces/data inputs only. No account data is collected or transferred by this core. No automatic workflow changes, no scheduled jobs, no credentials. Keep the existing GPL-3.0 license and upstream notices for any reused upstream code.
+Last.fm and ListenBrainz have request/response adapters. Other network providers are presently interfaces/data inputs only. No account data is collected or transferred by this core. No automatic workflow changes, no scheduled jobs, no credentials. Keep the existing GPL-3.0 license and upstream notices for any reused upstream code.
