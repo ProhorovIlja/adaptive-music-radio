@@ -50,8 +50,8 @@ public final class AdaptiveRadio {
         private final LinkedHashSet<String> blocked = new LinkedHashSet<>();
         public synchronized void observe(Track t, Feedback f) {
             Objects.requireNonNull(t); Objects.requireNonNull(f);
-            if (f == Feedback.DISLIKE) { blocked.add(t.key()); blocked.add("vid:"+t.videoId); }
-            if (f == Feedback.LIKE) { blocked.remove(t.key()); blocked.remove("vid:"+t.videoId); }
+            if (f == Feedback.DISLIKE) { blocked.add(t.key()); blocked.add("vid:"+t.videoId); blocked.add("text:"+textKey(t)); }
+            if (f == Feedback.LIKE) { blocked.remove(t.key()); blocked.remove("vid:"+t.videoId); blocked.remove("text:"+textKey(t)); }
             double reward;
             switch(f) {
                 case LIKE: reward=1; break;
@@ -77,7 +77,7 @@ public final class AdaptiveRadio {
             return .65*mean(tracks,t.key())+.35*mean(artists,norm(t.artist));
         }
         synchronized boolean known(Track t) { return tracks.containsKey(t.key()); }
-        synchronized boolean blocked(Track t) { return blocked.contains(t.key()) || blocked.contains("vid:"+t.videoId); }
+        synchronized boolean blocked(Track t) { return blocked.contains(t.key()) || blocked.contains("vid:"+t.videoId) || blocked.contains("text:"+textKey(t)); }
         public synchronized void clear() { tracks.clear();artists.clear();blocked.clear(); }
     }
     private static final class Evidence {
@@ -94,8 +94,8 @@ public final class AdaptiveRadio {
             double sum=0, total=0;
             for(Candidate c:sources.values()) {
                 double w=weight(c.source);
-                double signal=Double.isNaN(c.similarity) ? 20.0/(19+c.rank) :
-                    .65*c.similarity+.35*20.0/(19+c.rank);
+                double signal=Double.isNaN(c.similarity) ? 20.0/(19.0+c.rank) :
+                    .65*c.similarity+.35*20.0/(19.0+c.rank);
                 sum+=w*signal;total+=w;
             }
             double agreement=1-Math.exp(-.6*total);
