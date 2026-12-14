@@ -68,6 +68,35 @@ public final class ProviderCatalog {
         }
         return Collections.unmodifiableList(result);
     }
+    public static final class RecordingMetadata {
+        public final String mbid,artist,title;
+        public final int seconds;
+        private RecordingMetadata(String mbid,String artist,String title,int seconds){
+            this.mbid=mbid;this.artist=artist;this.title=title;this.seconds=seconds;
+        }
+    }
+    /** Public recording lookup. The transport must enforce MusicBrainz's one-request-per-second limit. */
+    public static RecordingMetadata musicBrainzRecording(JsonTransport net,String mbid)throws Exception{
+        String id=uuid(mbid==null?"":mbid);
+        if(id.isEmpty())return null;
+        Map<String,Object> row=net.get("https://musicbrainz.org/ws/2/recording/"+id+"?inc=artist-credits&fmt=json");
+        if(!id.equalsIgnoreCase(str(row.get("id"))))return null;
+        String title=str(row.get("title"));
+        StringBuilder artist=new StringBuilder();
+        for(Object value:list(row.get("artist-credit"))){
+            Map<String,Object> credit=map(value);
+            String name=str(credit.get("name"));
+            if(name.isEmpty())name=str(map(credit.get("artist")).get("name"));
+            if(name.isEmpty())return null;
+            artist.append(name);
+            Object join=credit.get("joinphrase");
+            if(join instanceof String)artist.append((String)join);
+        }
+        Object length=row.get("length");
+        long ms=length instanceof Number?((Number)length).longValue():0;
+        if(title.isEmpty()||artist.toString().trim().isEmpty()||ms<=0||ms>21_600_000L)return null;
+        return new RecordingMetadata(id,artist.toString().trim(),title,(int)((ms+500)/1000));
+    }
     /** Reject ambiguous results instead of queueing the wrong song. Provider failures are isolated. */
     public static List<AdaptiveRadio.Candidate> resolve(Collection<Hint> hints,Resolver resolver,
                                                         int maximumLookups,long deadlineNanos) {
