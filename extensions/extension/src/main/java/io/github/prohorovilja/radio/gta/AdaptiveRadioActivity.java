@@ -29,11 +29,13 @@ public final class AdaptiveRadioActivity extends Activity {
     private final AdaptiveRadio.Profile profile=new AdaptiveRadio.Profile();
     private JSONArray feedback=new JSONArray();
     private Thread activeRequest;
+    private final List<NativeSongs.Match> stationMatches=new ArrayList<>();
+    private String stationName="";
 
     @Override public void onCreate(Bundle saved){
         super.onCreate(saved);
         prefs=getSharedPreferences("adaptive_radio_profile",MODE_PRIVATE);
-        loadFeedback();
+        loadFeedback();loadStation();
         LinearLayout form=new LinearLayout(this);
         form.setOrientation(LinearLayout.VERTICAL);
         int pad=Math.round(16*getResources().getDisplayMetrics().density);
@@ -51,9 +53,23 @@ public final class AdaptiveRadioActivity extends Activity {
         if(NativeLink.validId(seedId))link.setText("https://music.youtube.com/watch?v="+seedId);
         form.addView(link);
         mode=new Spinner(this);
-        ArrayAdapter<String> modes=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,MODES);
+        String[] availableModes=stationMatches.size()<2?MODES:new String[]{
+            "Balanced","Familiar","Discovery","Remembered station only","Station + discovery"};
+        ArrayAdapter<String> modes=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,availableModes);
         modes.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         mode.setAdapter(modes);form.addView(mode);
+        if(stationMatches.size()>=2){
+            mode.setSelection(4);
+            TextView station=new TextView(this);station.setText(stationName+" • "+stationMatches.size()+" remembered song IDs");form.addView(station);
+            Button choose=new Button(this);choose.setText("Choose station seed");
+            choose.setOnClickListener(v->{
+                String[] labels=new String[stationMatches.size()];for(int i=0;i<labels.length;i++)labels[i]=stationMatches.get(i).label();
+                new AlertDialog.Builder(this).setTitle("Choose station seed").setItems(labels,(d,i)->{
+                    NativeSongs.Match m=stationMatches.get(i);link.setText("https://music.youtube.com/watch?v="+m.id);
+                    artist.setText(m.artist);title.setText(m.title);
+                }).setNegativeButton("Cancel",null).show();
+            });form.addView(choose);
+        }
         avoidRecent=new CheckBox(this);avoidRecent.setText("Avoid recently opened queue songs");avoidRecent.setChecked(true);form.addView(avoidRecent);
         widePool=new CheckBox(this);widePool.setText("Expand native candidate pool (extra lookup)");widePool.setChecked(false);form.addView(widePool);
         key=new EditText(this);key.setSingleLine(true);
@@ -73,6 +89,18 @@ public final class AdaptiveRadioActivity extends Activity {
         Button back=new Button(this);back.setText("Back");back.setOnClickListener(v->finish());form.addView(back);
         ScrollView scroll=new ScrollView(this);scroll.addView(form);setContentView(scroll);
     }
+    private void loadStation(){
+        Intent i=getIntent();stationName=i.getStringExtra("station_name");if(stationName==null)stationName="";
+        ArrayList<String> ids=i.getStringArrayListExtra("station_ids"),artists=i.getStringArrayListExtra("station_artists"),
+            titles=i.getStringArrayListExtra("station_titles");
+        if(ids==null||artists==null||titles==null||ids.size()!=artists.size()||ids.size()!=titles.size()||ids.size()>100)return;
+        Set<String> seen=new HashSet<>();
+        for(int n=0;n<ids.size();n++){
+            String id=ids.get(n),a=artists.get(n),t=titles.get(n);
+            if(NativeLink.validId(id)&&a!=null&&t!=null&&!a.trim().isEmpty()&&!t.trim().isEmpty()
+                &&a.length()<=300&&t.length()<=300&&seen.add(id))stationMatches.add(new NativeSongs.Match(id,t,a,"",0));
+        }
+    }
     private void findSeed(){
         String a=artist.getText().toString().trim(),t=title.getText().toString().trim();
         String pasted=link.getText().toString().trim();
@@ -81,16 +109,26 @@ public final class AdaptiveRadioActivity extends Activity {
         if(id==null&&(a.isEmpty()||t.isEmpty()||a.length()>300||t.length()>300)){
             Toast.makeText(this,"Enter the artist and song title, or a song link.",Toast.LENGTH_SHORT).show();return;
         }
-        if(!NativeSongs.available()){
+        int choice=mode.getSelectedItemPosition();
+        boolean stationMode=choice==3||choice==4;
+        if(!NativeSongs.available()&&choice!=3){
             new AlertDialog.Builder(this).setMessage("Morphe's native web music adapter is unavailable in this build. No queue was changed.")
                 .setPositiveButton("Close",null).show();return;
         }
         String apiKey=key.getText().toString().trim();
         String lb=listenBrainz.getText().toString().trim();
         if(lb.length()>128||apiKey.length()>128){message("Provider input is too long.");return;}
-        int choice=mode.getSelectedItemPosition();
         boolean expand=widePool.isChecked();
         List<AdaptiveRadio.Track> recent=avoidRecent.isChecked()?loadRecent():Collections.emptyList();
+        if(stationMode){
+            NativeSongs.Match selected=null;
+            for(NativeSongs.Match m:stationMatches)if(m.id.equals(id)){selected=m;break;}
+            if(selected==null){message("Choose a remembered song from this station as the seed.");return;}
+            NativeSongs.Match stationSeed=selected;
+            // Faithful mode does not request external candidates, even if provider fields are set.
+            if(choice==3){build(stationSeed,"","",choice,null,false,recent);return;}
+            build(stationSeed,apiKey,lb,choice,null,expand,recent);return;
+        }
         if(id!=null){
             request("Read shared song",()->{
                 NativeSongs.RadioPage page=NativeSongs.radioPage(id);
@@ -125,7 +163,12 @@ public final class AdaptiveRadioActivity extends Activity {
             AdaptiveRadio.Track seed=track(selected);
             List<AdaptiveRadio.Candidate> candidates=new ArrayList<>();
             int nativeCount=0,externalCount=0;
-            try{
+            List<AdaptiveRadio.Track> curated=new ArrayList<>();
+            if(choice==3||choice==4)for(NativeSongs.Match m:stationMatches){
+                AdaptiveRadio.Track t=track(m);curated.add(t);
+                candidates.add(new AdaptiveRadio.Candidate(t,AdaptiveRadio.Source.STATION,15,Double.NaN));
+            }
+            if(choice!=3)try{
                 List<NativeSongs.Match> primary=prefetched!=null?prefetched.candidates:NativeSongs.radio(selected.id);
                 Set<String> seen=new HashSet<>();seen.add(selected.id);
                 for(NativeSongs.Match m:primary){
@@ -184,28 +227,30 @@ public final class AdaptiveRadioActivity extends Activity {
             }
             if(Thread.currentThread().isInterrupted())throw new InterruptedException();
             AdaptiveRadio.Mode selectedMode=choice==1?AdaptiveRadio.Mode.FAMILIAR:
-                choice==2?AdaptiveRadio.Mode.DISCOVERY:AdaptiveRadio.Mode.BALANCED;
+                choice==2?AdaptiveRadio.Mode.DISCOVERY:choice==3?AdaptiveRadio.Mode.STATION_FAITHFUL:
+                choice==4?AdaptiveRadio.Mode.STATION_ADAPTIVE:AdaptiveRadio.Mode.BALANCED;
             List<AdaptiveRadio.Track> ranked=AdaptiveRadio.rank(seed,candidates,profile,
-                Collections.emptyList(),24,.45,new AdaptiveRadio.Context(selectedMode,recent,Collections.emptyList()));
+                Collections.emptyList(),24,.45,new AdaptiveRadio.Context(selectedMode,recent,curated));
             int n=nativeCount,e=externalCount;
-            return ()->showResults(seed,ranked,n,e);
+            return ()->showResults(seed,ranked,n,e,choice==3);
         },()->message("Recommendation lookup failed. Try the ordinary native song radio instead."));
     }
-    private void showResults(AdaptiveRadio.Track seed,List<AdaptiveRadio.Track> ranked,int nativeCount,int externalCount){
+    private void showResults(AdaptiveRadio.Track seed,List<AdaptiveRadio.Track> ranked,int nativeCount,int externalCount,boolean faithful){
         if(ranked.isEmpty()){
+            if(faithful){message("No additional remembered station recordings match the filters. Disable recent exclusions or remember more songs.");return;}
             new AlertDialog.Builder(this).setTitle("No ranked candidates").setMessage("Open YouTube Music's standard radio instead?")
                 .setPositiveButton("Native radio",(d,w)->openNative("https://music.youtube.com/watch?v="+seed.videoId+"&list=RDAMVM"+seed.videoId))
                 .setNegativeButton("Cancel",null).show();return;
         }
         String[] labels=new String[ranked.size()];
         for(int i=0;i<labels.length;i++){AdaptiveRadio.Track t=ranked.get(i);labels[i]=t.artist+" — "+t.title;}
-        new AlertDialog.Builder(this).setTitle("Radio: "+ranked.size()+" songs • "+nativeCount+" native / "+externalCount+" external candidates")
-            .setItems(labels,(d,i)->songActions(seed,ranked,i,nativeCount,externalCount))
-            .setPositiveButton("Play ranked queue",(d,w)->playQueue(seed,ranked))
-            .setNeutralButton("Native radio",(d,w)->openNative("https://music.youtube.com/watch?v="+seed.videoId+"&list=RDAMVM"+seed.videoId))
-            .setNegativeButton("Cancel",null).show();
+        AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle((faithful?"Remembered station: ":"Radio: ")+ranked.size()+" songs • "+nativeCount+" native / "+externalCount+" external candidates")
+            .setItems(labels,(d,i)->songActions(seed,ranked,i,nativeCount,externalCount,faithful))
+            .setPositiveButton("Play ranked queue",(d,w)->playQueue(seed,ranked));
+        if(!faithful)dialog.setNeutralButton("Native radio",(d,w)->openNative("https://music.youtube.com/watch?v="+seed.videoId+"&list=RDAMVM"+seed.videoId));
+        dialog.setNegativeButton("Cancel",null).show();
     }
-    private void songActions(AdaptiveRadio.Track seed,List<AdaptiveRadio.Track> ranked,int index,int n,int e){
+    private void songActions(AdaptiveRadio.Track seed,List<AdaptiveRadio.Track> ranked,int index,int n,int e,boolean faithful){
         AdaptiveRadio.Track t=ranked.get(index);
         new AlertDialog.Builder(this).setTitle(t.artist+" — "+t.title)
             .setItems(new String[]{"Open individual song in YouTube Music","Prefer in local recommendations","Avoid in local recommendations"},(d,i)->{
@@ -213,8 +258,8 @@ public final class AdaptiveRadioActivity extends Activity {
                 record(t,i==1?AdaptiveRadio.Feedback.LIKE:AdaptiveRadio.Feedback.DISLIKE);
                 List<AdaptiveRadio.Track> revised=new ArrayList<>(ranked);
                 if(i==2)revised.remove(t);
-                showResults(seed,revised,n,e);
-            }).setNegativeButton("Back",(d,w)->showResults(seed,ranked,n,e)).show();
+                showResults(seed,revised,n,e,faithful);
+            }).setNegativeButton("Back",(d,w)->showResults(seed,ranked,n,e,faithful)).show();
     }
     private void playQueue(AdaptiveRadio.Track seed,List<AdaptiveRadio.Track> ranked){
         request("Prepare native queue",()->{
