@@ -12,7 +12,12 @@ final class CreditedTracks {
     private static final int MAX_BYTES=2*1024*1024;
     private static JSONObject cached;
     private CreditedTracks(){}
-    static synchronized List<String> forStation(StationCatalog.Station station) throws Exception {
+    static final class Song {
+        final String artist,title;
+        Song(String artist,String title){this.artist=artist;this.title=title;}
+        String label(){return artist+" — "+title;}
+    }
+    static synchronized List<Song> forStation(StationCatalog.Station station) throws Exception {
         if(cached==null)cached=fetch();
         JSONArray stations=cached.getJSONArray("stations");
         String expected=normalize(station.name);
@@ -24,19 +29,19 @@ final class CreditedTracks {
                 (name.equals("vcrr")||name.equals("vicecityrapradiovcrr")))||
                 (station.id.equals("chamber")&&name.equals("thechamber"));
             if(!match)continue;
-            Set<String> result=new LinkedHashSet<>();
+            Map<String,Song> result=new LinkedHashMap<>();
             collect(row.optJSONArray("songs"),result);
             JSONArray sets=row.optJSONArray("guestSets");
             if(sets!=null)for(int j=0;j<sets.length();j++){
                 JSONObject guest=sets.optJSONObject(j);
                 if(guest!=null)collect(guest.optJSONArray("songs"),result);
             }
-            return Collections.unmodifiableList(new ArrayList<>(result));
+            return Collections.unmodifiableList(new ArrayList<>(result.values()));
         }
         return Collections.emptyList();
     }
     private static String normalize(String s){return s.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]","");}
-    private static void collect(JSONArray songs,Set<String> out)throws JSONException{
+    private static void collect(JSONArray songs,Map<String,Song> out)throws JSONException{
         if(songs==null)return;
         for(int i=0;i<songs.length()&&out.size()<500;i++){
             JSONObject item=songs.optJSONObject(i);
@@ -44,7 +49,7 @@ final class CreditedTracks {
             String artist=item.optString("artist","").trim();
             String title=item.optString("title","").trim();
             if(!artist.isEmpty()&&!title.isEmpty()&&artist.length()<=300&&title.length()<=300)
-                out.add(artist+" — "+title);
+                out.putIfAbsent(artist+((char)0)+title,new Song(artist,title));
         }
     }
     private static JSONObject fetch()throws Exception{
