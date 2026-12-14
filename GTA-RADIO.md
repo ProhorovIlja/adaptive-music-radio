@@ -1,11 +1,11 @@
 # GTA VI Radio (experimental independent add-on)
 
-Research snapshot: 2026-12-14. This is a separate, optional Morphe patch. It adds a local Android station directory via a private activity and a regular YouTube Music Settings entry. The original recommendation project is unchanged. The source has not yet been compiled as an MPP or tested on an APK.
+Research snapshot: 2026-12-14. This is a separate, optional Morphe patch. It adds a local Android station directory via a private activity and a regular YouTube Music Settings entry. The directory can open the separate Adaptive Music Radio activity with a credited seed song. The source has not yet been compiled as an MPP or tested on an APK.
 
 ## What is implemented
 
 - 26 catalog entries: 20 main music stations, two hidden/community-listed entries, two talk stations and two soundtrack entries. These are directory entries, not a claim that the game has exactly 24 broadcast stations. Sources disagree on whether special mixes count as stations.
-- Station search and genre categories. Open saved native YouTube Music playlists; open four public community mixes; import 22 community station playlists using Morphe's separate music-links patch; browse credited songs using an on-demand public JSON request. Native search intents are attempted; if unsupported, the user can copy an exact query.
+- Station search, favorites and genre categories. Filter credited songs, resolve individual native song IDs, or construct explicitly requested native playback batches of up to 25. Review unresolved credits. A song can seed Adaptive Music Radio. Open saved native YouTube Music playlists; open four public community mixes; import 22 community station playlists using Morphe's separate music-links patch; browse credited songs using an on-demand public JSON request. Native search intents are attempted; if unsupported, the user can copy an exact query.
 - Saved playlists are local and optional. Credited-track metadata is requested only when the user chooses Browse credited songs; the successful response is cached in memory. It is not downloaded periodically. Native playback remains responsible for availability, audio, account, controls and background playback. Selecting a source link intentionally opens the relevant external site.
 - No downloaded or redistributed audio, extracted game assets, DJ recordings, artwork, hidden streams, automatic polling, or external credentials.
 - No claim of live/synchronized in-game radio or official station playlist availability. Search results may be fan-made. A user-saved playlist is not automatically certified as faithful.
@@ -31,6 +31,8 @@ Morphe upstream reference: 38d767448dfaec76a5d4d8ef1a007f958bdcb8d9.
 The implementation uses the template's extension bundle and Morphe resource XML APIs. It does not import Morphe's internal navigation/settings classes or mutate its native queue. The original settings XML is the entry point; a future navigation tab can be added after native compatibility is established.
 All listed APK targets are marked experimental. Test the Gradle build, resource compilation, Android activity lifecycle, Settings entry, explicit playlist intent, package-cloning compatibility, native search and other Morphe patch combinations. Do not publish an MPP until these checks pass.
 
-## Adaptive station mode (not implemented)
+## Adaptive station mode
 
-Keep exact soundtrack listening distinct from discovery. Station-faithful mode must restrict candidates to recordings credited to the chosen station and only use confirmed available versions. An optional GTA-inspired mode can use the adaptive ranker with station membership as a contextual signal and allow additional similar tracks. Never silently insert off-station tracks into a faithful playlist. External mixes with DJ dialogue cannot be reconstructed from unrelated tracks; official previews are the appropriate source.
+A credited song can now launch the separate adaptive radio builder. This is GTA-inspired seed-based discovery, not a station-faithful continuous algorithm. The portable core contains station-adaptive and station-faithful policies; full verified station membership and ongoing native radio hooks are not yet wired to them. Keep exact soundtrack listening distinct from discovery. Station-faithful mode must restrict candidates to recordings credited to the chosen station and only use confirmed available versions. An optional GTA-inspired mode can use the adaptive ranker with station membership as a contextual signal and allow additional similar tracks. Never silently insert off-station tracks into a faithful playlist. External mixes with DJ dialogue cannot be reconstructed from unrelated tracks; official previews are the appropriate source.
+
+See [RADIO-INTEGRATION.md](RADIO-INTEGRATION.md) for the updated native queue and device-verification details. The latest source code is not yet compiled as an MPP.
