@@ -8,6 +8,7 @@ import java.text.Normalizer;
 import java.util.*;
 import javax.net.ssl.HttpsURLConnection;
 import org.json.*;
+import radio.adaptive.CreditMatch;
 
 /**
  * Optional bridge to Morphe's existing public WebRequests extension.
@@ -67,7 +68,7 @@ final class NativeSongs {
             if(columns==null||columns.length()<2)continue;
             String candidateTitle=columnText(columns.optJSONObject(0));
             String candidateArtist=artistText(columns.optJSONObject(1));
-            if(!same(title,candidateTitle)||!same(artist,candidateArtist))continue;
+            if(!CreditMatch.title(title,candidateTitle)||!CreditMatch.artist(artist,candidateArtist))continue;
             JSONObject item=row.optJSONObject("playlistItemData");
             String id=item==null?"":item.optString("videoId");
             if(!StationCatalog.validVideo(id)){
