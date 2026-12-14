@@ -32,3 +32,9 @@ References:
 6. Verify core tests and compare recommendations to native radio using user-approved sample listening sessions before claiming improved quality. No automatic telemetry or workflow needed.
 
 The portable Java tests have run; the Android build and device checks have not. Do not publish or install an unverified MPP.
+
+## Current additions
+
+`RadioShareActivity` handles ACTION_SEND text/plain and validates a single YouTube video ID before forwarding only that ID to the private builder. Sharing does not start network requests or playback. The builder asks for explicit action, resolves seed metadata, and optionally expands one related native radio page. Recent queue avoidance tracks handed-off IDs, not actual listening. Last.fm is optional; public ListenBrainz candidates are resolved using MusicBrainz recording metadata, exact credits and duration tolerance, with rate limiting and no assignment of an unverified MBID to a YouTube ID. Both external services may fail without preventing native recommendations. The GTA remembered-station mode accepts only remembered IDs supplied by the private GTA activity. Station-plus-discovery may add native and optional external candidates. Neither mode certifies exact masters, actual playability, or complete station coverage. All actions are explicit, not scheduled. Continuous interception of the existing automatic radio queue remains unimplemented.
+
+Release checks must now include share-intent validation, Android lifecycle cancellation, shared extension lookup, station-only seed and fallback boundaries, recent-queue reset, full credits browsing, guest sets, remembered-match removal and both optional providers. The 30 new portable assertions were executed locally; latest full-core and Android integration tests remain outstanding.
