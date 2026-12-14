@@ -184,12 +184,21 @@ public final class GtaRadioActivity extends Activity {
         dialog.show();
     }
     private void chooseSong(CreditedTracks.Song track){
-        String[] options={"Find exact native song","Search YouTube Music","Start native song radio (after opening song)"};
+        String[] options={"Find exact native song (like and save in player)","Search YouTube Music","Open adaptive radio from this song"};
         new AlertDialog.Builder(this).setTitle(track.label())
-            .setMessage("Open individual songs to use YouTube Music's own thumbs-up, library, playlist and radio controls. Liking a continuous mix does not like its individual tracks.")
             .setItems(options,(d,i)->{
+                if(i==2){openAdaptive(track);return;}
                 if(i==0&&NativeSongs.available())resolveOne(track);else searchNative(track.artist+" "+track.title);
             }).setNegativeButton("Cancel",null).show();
+    }
+    private void openAdaptive(CreditedTracks.Song song){
+        Intent intent=new Intent(this,AdaptiveRadioActivity.class)
+            .putExtra("artist",song.artist).putExtra("title",song.title);
+        try{startActivity(intent);}
+        catch(android.content.ActivityNotFoundException e){
+            new AlertDialog.Builder(this).setMessage("Select the separate Adaptive Music Radio patch to use this option.")
+                .setPositiveButton("OK",null).show();
+        }
     }
     private void resolveOne(CreditedTracks.Song song){
         runRequest("Find exact native song",()->{
@@ -198,8 +207,7 @@ public final class GtaRadioActivity extends Activity {
                 if(matches.isEmpty()){offerSearch(song);return;}
                 String[] labels=new String[matches.size()];
                 for(int i=0;i<labels.length;i++)labels[i]=matches.get(i).label()+" ["+matches.get(i).id+"]";
-                new AlertDialog.Builder(this).setTitle("Matching native song candidates")
-                    .setMessage("Metadata matches; recording version and regional playback are not guaranteed.")
+                new AlertDialog.Builder(this).setTitle("Choose metadata match (availability unverified)")
                     .setItems(labels,(d,i)->openNative(new Intent(Intent.ACTION_VIEW,
                         Uri.parse("https://music.youtube.com/watch?v="+matches.get(i).id))))
                     .setNeutralButton("Search instead",(d,w)->searchNative(song.label()))
@@ -233,14 +241,22 @@ public final class GtaRadioActivity extends Activity {
         runRequest("Match up to "+songs.size()+" station songs",()->{
             Set<String> ids=new LinkedHashSet<>();
             List<CreditedTracks.Song> missing=new ArrayList<>();
+            long deadline=System.nanoTime()+90_000_000_000L;
             for(CreditedTracks.Song song:songs){
                 if(Thread.currentThread().isInterrupted())throw new InterruptedException();
-                List<NativeSongs.Match> matches=NativeSongs.find(song.artist,song.title);
-                if(matches.size()==1)ids.add(matches.get(0).id);else missing.add(song);
+                if(System.nanoTime()-deadline>=0){missing.add(song);continue;}
+                try{
+                    List<NativeSongs.Match> matches=NativeSongs.find(song.artist,song.title);
+                    if(matches.size()==1)ids.add(matches.get(0).id);else missing.add(song);
+                }catch(Exception|LinkageError e){
+                    if(Thread.currentThread().isInterrupted())throw new InterruptedException();
+                    missing.add(song);
+                }
             }
             List<String> ordered=new ArrayList<>(ids);
             if(ordered.isEmpty())return ()->new AlertDialog.Builder(this).setMessage("No unambiguous matches in this batch.")
                 .setPositiveButton("Review songs",(d,w)->showCreditedSongs(station,songs)).setNegativeButton("Close",null).show();
+            if(Thread.currentThread().isInterrupted())throw new InterruptedException();
             String url=NativeSongs.queueUrl(ordered);
             return ()->new AlertDialog.Builder(this).setTitle(station.name)
                 .setMessage(ordered.size()+" distinct song IDs matched; "+missing.size()+" unresolved or ambiguous credits. Playback availability is not verified. Open the native queue to like songs or use library controls.")
