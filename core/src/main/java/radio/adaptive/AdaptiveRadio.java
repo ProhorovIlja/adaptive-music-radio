@@ -6,7 +6,7 @@ import java.util.*;
 /** Portable, deterministic recommendation engine. No network, Android or third-party dependency. */
 public final class AdaptiveRadio {
     private AdaptiveRadio() {}
-    public enum Source { NATIVE, LAST_FM, LISTENBRAINZ, AUDIO, SPOTIFY, APPLE, DEEZER, TIDAL }
+    public enum Source { NATIVE, LAST_FM, LISTENBRAINZ, AUDIO, SPOTIFY, APPLE, DEEZER, TIDAL, STATION }
     public enum Feedback { LIKE, DISLIKE, COMPLETED, EARLY_SKIP, REPLAY }
     public enum Mode { BALANCED, FAMILIAR, DISCOVERY, STATION_FAITHFUL, STATION_ADAPTIVE }
 
@@ -140,7 +140,8 @@ public final class AdaptiveRadio {
         switch(s) {
             case NATIVE: return 1.0;
             case LAST_FM: return .9;
-            case LISTENBRAINZ: return .9;
+            case LISTENBRAINZ: return .75;
+            case STATION: return .8;
             case AUDIO: return 1.0;
             default: return .65;
         }
