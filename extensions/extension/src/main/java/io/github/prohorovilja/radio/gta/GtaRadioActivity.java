@@ -23,6 +23,7 @@ import java.util.Collections;
 /** Private, in-app directory. No audio extraction, scheduled refresh or external account access. */
 public final class GtaRadioActivity extends Activity {
     private LinearLayout rows;
+    private Thread activeRequest;
     private SharedPreferences prefs;
     private String filter="";
     private String category="All";
@@ -94,7 +95,7 @@ public final class GtaRadioActivity extends Activity {
         if(has)actions.add("Open saved playlist");
         if(StationSources.spotify(s.id)!=null)actions.add("Open station via Morphe music links");
         if(StationSources.mix(s.id)!=null)actions.add("Open public fan mix in YouTube Music");
-        if(StationSources.hasTracklist(s)){actions.add("Browse credited songs");actions.add("Play remembered song matches");}
+        if(StationSources.hasTracklist(s)){actions.add("Browse credited songs");actions.add("Play remembered song matches");actions.add("Adaptive radio from remembered station");}
         actions.addAll(Arrays.asList("Find station playlists","Find radio mixes",
             has?"Change saved playlist":"Save a YouTube Music playlist"));
         if(has)actions.add("Remove saved playlist");
@@ -110,6 +111,7 @@ public final class GtaRadioActivity extends Activity {
                 openNative(new Intent(Intent.ACTION_VIEW,Uri.parse(StationSources.mix(s.id))));
             else if(choice.equals("Browse credited songs"))browseCredits(s);
             else if(choice.equals("Play remembered song matches"))playRemembered(s);
+            else if(choice.equals("Adaptive radio from remembered station"))adaptiveStation(s);
             else if(choice.equals("Find station playlists"))searchNative(s.query);
             else if(choice.equals("Find radio mixes"))searchNative(s.mixQuery());
             else if(choice.equals("Remove saved playlist")){prefs.edit().remove(s.id).apply();render();}
@@ -169,30 +171,13 @@ public final class GtaRadioActivity extends Activity {
         dialog.show();
     }
     private void browseCredits(StationCatalog.Station s){
-        AlertDialog loading=new AlertDialog.Builder(this).setTitle("Load credited songs")
-            .setMessage("Fetching public track metadata from GTA VI Radio (gta6radio.live), based on Rockstar's credits.")
-            .setNegativeButton("Cancel",null).create();
-        loading.show();
-        Thread request=new Thread(()->{
-            try {
-                List<CreditedTracks.Song> tracks=CreditedTracks.forStation(s);
-                runOnUiThread(()->{
-                    if(isFinishing()||isDestroyed()||!loading.isShowing())return;
-                    loading.dismiss();
-                    if(tracks.isEmpty()){Toast.makeText(this,"No credited songs found for this station.",Toast.LENGTH_LONG).show();return;}
-                    showCreditedSongs(s,tracks);
-                });
-            }catch(Exception e){
-                runOnUiThread(()->{
-                    if(isFinishing()||isDestroyed()||!loading.isShowing())return;
-                    loading.dismiss();
-                    Toast.makeText(this,"Tracklist unavailable. Station search is still available.",Toast.LENGTH_LONG).show();
-                });
-            }
-        },"gta-credit-request");
-        loading.setOnCancelListener(d->request.interrupt());
-        loading.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener(v->{request.interrupt();loading.dismiss();});
-        request.start();
+        runRequest("Load credited songs",()->{
+            List<CreditedTracks.Song> tracks=CreditedTracks.forStation(s);
+            return ()->{
+                if(tracks.isEmpty()){Toast.makeText(this,"No credited songs found for this station.",Toast.LENGTH_LONG).show();return;}
+                showCreditedSongs(s,tracks);
+            };
+        },()->Toast.makeText(this,"Tracklist unavailable. Station search is still available.",Toast.LENGTH_LONG).show());
     }
     private void showCreditedSongs(StationCatalog.Station s,List<CreditedTracks.Song> tracks){
         LinearLayout layout=new LinearLayout(this);layout.setOrientation(LinearLayout.VERTICAL);
@@ -266,6 +251,32 @@ public final class GtaRadioActivity extends Activity {
             }
         }
         prefs.edit().putString(key,id).apply();
+    }
+    private void adaptiveStation(StationCatalog.Station station){
+        runRequest("Read remembered station matches",()->{
+            List<CreditedTracks.Song> credits=CreditedTracks.forStation(station);
+            ArrayList<String> ids=new ArrayList<>(),artists=new ArrayList<>(),titles=new ArrayList<>();
+            Set<String> seen=new LinkedHashSet<>();
+            for(CreditedTracks.Song song:credits){
+                String id=remembered(song);
+                if(id!=null&&seen.add(id)&&ids.size()<100){
+                    ids.add(id);artists.add(song.artist);titles.add(song.title);
+                }
+            }
+            return ()->{
+                if(ids.size()<2){
+                    new AlertDialog.Builder(this).setMessage("Remember at least two station song matches first. Review a batch or choose individual recordings.")
+                        .setPositiveButton("Browse station",(d,w)->showCreditedSongs(station,credits)).setNegativeButton("Cancel",null).show();return;
+                }
+                Intent intent=new Intent(this,AdaptiveRadioActivity.class)
+                    .putExtra("station_name",station.name).putStringArrayListExtra("station_ids",ids)
+                    .putStringArrayListExtra("station_artists",artists).putStringArrayListExtra("station_titles",titles)
+                    .putExtra("seed_id",ids.get(0));
+                try{startActivity(intent);}catch(android.content.ActivityNotFoundException e){
+                    new AlertDialog.Builder(this).setMessage("Enable the separate Adaptive Music Radio patch to use this option.").setPositiveButton("Close",null).show();
+                }
+            };
+        },()->Toast.makeText(this,"Could not load station credits.",Toast.LENGTH_LONG).show());
     }
     private void playRemembered(StationCatalog.Station station){
         runRequest("Read remembered station matches",()->{
@@ -404,7 +415,7 @@ public final class GtaRadioActivity extends Activity {
     private interface RequestWork {Runnable run()throws Exception;}
     private void runRequest(String title,RequestWork work,Runnable failure){
         AlertDialog loading=new AlertDialog.Builder(this).setTitle(title)
-            .setMessage("Resolving music through Morphe's existing YouTube Music search. Cancel to leave your current playback unchanged.")
+            .setMessage("This request uses public music metadata or native song lookup. Cancel to leave your current playback unchanged.")
             .setNegativeButton("Cancel",null).create();
         loading.show();
         Thread worker=new Thread(()->{
@@ -416,6 +427,8 @@ public final class GtaRadioActivity extends Activity {
                 loading.dismiss();result.run();
             });
         },"gta-native-request");
+        if(activeRequest!=null)activeRequest.interrupt();
+        activeRequest=worker;
         loading.setOnCancelListener(d->worker.interrupt());
         loading.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener(v->{worker.interrupt();loading.dismiss();});
         worker.start();
@@ -474,6 +487,7 @@ public final class GtaRadioActivity extends Activity {
         new AlertDialog.Builder(this).setTitle("Official sources — opens externally")
             .setItems(names,(d,i)->openExternal(urls[i])).setNegativeButton("Cancel",null).show();
     }
+    @Override protected void onDestroy(){if(activeRequest!=null)activeRequest.interrupt();super.onDestroy();}
     private void openExternal(String url){
         try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(url)));}
         catch(RuntimeException e){Toast.makeText(this,"No app available for the source link.",Toast.LENGTH_SHORT).show();}
