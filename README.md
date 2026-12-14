@@ -1,23 +1,30 @@
-# Adaptive Music Radio
+# Adaptive Music Radio + GTA VI Radio
 
-Experimental independent recommendation engine for YouTube Music / Morphe.
+Independent experimental add-on patches for Morphe YouTube Music. Both are optional and disabled by default.
 
-**Development only — there is no installable MPP or Manager patch source release yet.** The portable Java ranker and queue transaction boundary are implemented. Last.fm and ListenBrainz request/response contracts and an Android HTTPS transport are included; the native YouTube Music resolver and bytecode hooks are still missing.
+**Source development only. No verified MPP release.** The Java ranking core has passed 33 offline assertions. Android/Gradle compilation, patch application, actual YouTube Music playback, live services and device interoperability have not been verified.
 
-## GTA VI Radio (independent experimental patch)
+## Adaptive Music Radio
 
-Adds a station directory to YouTube Music Settings, with 26 entries, 22 sourced Spotify station-playlist links, 4 public fan-mix links, saved native playlists and on-demand credited-track browsing. Requires an actual Android/MPP build and device validation. The separate Morphe `Open other music player links` patch is needed for Spotify playlist import. See [GTA-RADIO.md](GTA-RADIO.md).
+An experimental Settings entry for a manually started radio builder:
+- choose a seed song using exact artist/title matching;
+- ingest a page of YouTube Music's public native radio results through Morphe's existing web-music extension;
+- optionally augment with Last.fm similar songs using a user-supplied, session-only API key;
+- rank candidates with Balanced, Familiar or Discovery mode, source fusion, local explicit preference feedback, version-aware deduplication and artist diversity;
+- review a ranked queue of up to 25 individual song IDs (including the seed), then open the temporary native queue.
 
-## Current source
+Local preferences are separate from native account likes. The normal player is responsible for playing songs, saving to playlists, library, likes and any features available to the user's account. No account credentials are read or written by this add-on. Continuous enhancement of the existing native radio queue, playback-history capture, native likes/skips integration, signed-in personalized radio, full provider integration and audio-model generation are **not implemented**. Native search and public radio requests are experimental dependencies, not stable official APIs.
 
-- [AdaptiveRadio](core/src/main/java/radio/adaptive/AdaptiveRadio.java) — weighted recommendation evidence, seed and transition similarity, adaptive local affinity, diversity, deduplication and recording identity.
-- [RadioSession](core/src/main/java/radio/adaptive/RadioSession.java) — fail-closed transaction guard, radio-only queue append, stale-session protection.
-- [ProviderCatalog](core/src/main/java/radio/adaptive/ProviderCatalog.java) — opt-in Last.fm similar tracks, ListenBrainz collaborative recommendations, conservative resolver contract.
-- [AndroidJsonTransport](android-adapter/src/main/java/radio/adaptive/AndroidJsonTransport.java) — bounded HTTPS JSON transport; Android SDK compilation still required.
-- [Development guide](DEVELOPMENT.md) — upstream integration research, manual build and verification plan.
+## GTA VI Radio
 
-The core is not connected to your YouTube Music account. No embedded keys, no automatic releases, no background polling. Do not add the repository to Morphe Manager expecting a working patch until a verified release exists.
+A separate Settings entry: 26 directory entries (22 music/unlockable stations, two talk stations, two soundtrack entries), 22 community station playlist links and four public fan-mix links. The [credits dataset](https://gta6radio.live/data) contains 833 song credits (Rockstar's credits as original source). Browse, filter, resolve individual credited songs, favorite stations, save native playlists, build native station batches of up to 25 credited songs, review unmatched/ambiguous results, or launch Adaptive Music Radio from a selected GTA song. All matching is provisional; source credits do not establish native availability or exact recording masters. Whole community-station playlist import requires Morphe's separate `Open other music player links` patch.
 
-## License
+See [GTA-RADIO.md](GTA-RADIO.md) for sources and [RADIO-INTEGRATION.md](RADIO-INTEGRATION.md) for implementation and verification.
 
-GNU General Public License v3.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
+## Manual development
+
+See [TEST-RESULTS.md](TEST-RESULTS.md) for portable Java tests. [DEVELOPMENT.md](DEVELOPMENT.md) contains earlier architecture notes. The template's Gradle and Morphe dependencies require a development environment with network and Android tooling. Do not expect installation from Manager until a verified release exists.
+
+No new workflows, scheduled jobs, polling or automatic releases. Commits from this work use `[skip ci]`.
+
+GNU GPL v3.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
