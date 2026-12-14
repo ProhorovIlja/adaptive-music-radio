@@ -4,6 +4,10 @@ Experimental independent recommendation engine for YouTube Music / Morphe.
 
 **Development only — there is no installable MPP or Manager patch source release yet.** The portable Java ranker and queue transaction boundary are implemented. Last.fm and ListenBrainz request/response contracts and an Android HTTPS transport are included; the native YouTube Music resolver and bytecode hooks are still missing.
 
+## GTA VI Radio (independent experimental patch)
+
+Adds a station directory to YouTube Music Settings, with 26 entries, 22 sourced Spotify station-playlist links, 4 public fan-mix links, saved native playlists and on-demand credited-track browsing. Requires an actual Android/MPP build and device validation. The separate Morphe `Open other music player links` patch is needed for Spotify playlist import. See [GTA-RADIO.md](GTA-RADIO.md).
+
 ## Current source
 
 - [AdaptiveRadio](core/src/main/java/radio/adaptive/AdaptiveRadio.java) — weighted recommendation evidence, seed and transition similarity, adaptive local affinity, diversity, deduplication and recording identity.
