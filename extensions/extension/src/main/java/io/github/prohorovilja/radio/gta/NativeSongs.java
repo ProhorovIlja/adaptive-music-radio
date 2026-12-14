@@ -19,13 +19,23 @@ final class NativeSongs {
     private static final String SEARCH="app.morphe.extension.music.patches.EnableAudioVideoSwitchPatch";
     private NativeSongs(){}
     static final class Match {
-        final String id,title,artist;
-        Match(String id,String title,String artist){this.id=id;this.title=title;this.artist=artist;}
-        String label(){return artist+" — "+title;}
+        final String id,title,artist,kind;
+        final int seconds;
+        Match(String id,String title,String artist,String kind,int seconds){
+            this.id=id;this.title=title;this.artist=artist;this.kind=kind;this.seconds=seconds;
+        }
+        String label(){return artist+" — "+title+(seconds>0?" ("+(seconds/60)+":"+String.format(Locale.ROOT,"%02d",seconds%60)+")":"")+
+            ("MUSIC_VIDEO_TYPE_ATV".equals(kind)?" • Song":"MUSIC_VIDEO_TYPE_OMV".equals(kind)?" • Music video":"");}
+    }
+    static final class RadioPage {
+        final Match seed;
+        final List<Match> candidates;
+        RadioPage(Match seed,List<Match> candidates){this.seed=seed;this.candidates=Collections.unmodifiableList(new ArrayList<>(candidates));}
     }
     static boolean available(){
         try{
             Class.forName(WEB).getMethod("requestWebRemix",String.class,JSONObject.class);
+            Class.forName(WEB).getField("SONGS_FILTER");
             Class.forName(SEARCH).getField("SEARCH_URL");
             return true;
         }catch(ReflectiveOperationException|LinkageError ex){return false;}
@@ -65,7 +75,17 @@ final class NativeSongs {
                 JSONObject watch=endpointObject==null?null:endpointObject.optJSONObject("watchEndpoint");
                 id=watch==null?"":watch.optString("videoId");
             }
-            if(StationCatalog.validVideo(id))unique.put(id,new Match(id,candidateTitle,candidateArtist));
+            if(row.has("unplayableText")||!row.optBoolean("isPlayable",true))continue;
+            String type=musicType(row.optJSONObject("navigationEndpoint"));
+            if(type.isEmpty()){
+                JSONObject overlay=row.optJSONObject("overlay");
+                JSONObject thumbnail=overlay==null?null:overlay.optJSONObject("musicItemThumbnailOverlayRenderer");
+                JSONObject content=thumbnail==null?null:thumbnail.optJSONObject("content");
+                JSONObject button=content==null?null:content.optJSONObject("musicPlayButtonRenderer");
+                type=musicType(button==null?null:button.optJSONObject("playNavigationEndpoint"));
+            }
+            if(!type.isEmpty()&&!"MUSIC_VIDEO_TYPE_ATV".equals(type)&&!"MUSIC_VIDEO_TYPE_OMV".equals(type))continue;
+            if(StationCatalog.validVideo(id))unique.put(id,new Match(id,candidateTitle,candidateArtist,type,duration(columns.optJSONObject(1))));
         }
         return new ArrayList<>(unique.values());
     }
@@ -108,8 +128,30 @@ final class NativeSongs {
             for(int i=0;i<arr.length()&&out.size()<60;i++)collect(arr.opt(i),out,depth+1);
         }
     }
+    private static String musicType(JSONObject nav){
+        JSONObject watch=nav==null?null:nav.optJSONObject("watchEndpoint");
+        JSONObject config=watch==null?null:watch.optJSONObject("watchEndpointMusicSupportedConfigs");
+        JSONObject music=config==null?null:config.optJSONObject("watchEndpointMusicConfig");
+        return music==null?"":music.optString("musicVideoType");
+    }
+    private static int seconds(String value){
+        if(value==null||!value.matches("[0-9]{1,3}:[0-5][0-9](?::[0-5][0-9])?"))return 0;
+        int n=0;for(String part:value.split(":"))n=n*60+Integer.parseInt(part);
+        return n<=21600?n:0;
+    }
+    private static int duration(JSONObject column){
+        JSONArray a=runs(column);
+        if(a!=null)for(int i=a.length()-1;i>=0;i--){
+            JSONObject run=a.optJSONObject(i);
+            int seconds=run==null?0:seconds(run.optString("text"));
+            if(seconds>0)return seconds;
+        }
+        return 0;
+    }
     /** Read one page of the native audio-radio response; no authenticated session or continuation. */
-    static List<Match> radio(String videoId)throws Exception{
+    static List<Match> radio(String videoId)throws Exception{return radioPage(videoId).candidates;}
+    static RadioPage radioPage(String videoId)throws Exception{
+        if(Thread.currentThread().isInterrupted())throw new InterruptedException();
         if(!StationCatalog.validVideo(videoId))throw new IOException("Invalid seed");
         Class<?> web=Class.forName(WEB);
         String url=(String)Class.forName(SEARCH).getField("SEARCH_URL").get(null);
@@ -126,6 +168,7 @@ final class NativeSongs {
         List<JSONObject> panels=new ArrayList<>();
         collectPanels(response,panels,0);
         Map<String,Match> result=new LinkedHashMap<>();
+        Match seed=null;
         for(JSONObject panel:panels){
             JSONArray entries=panel.optJSONArray("contents");
             if(entries==null)continue;
@@ -139,21 +182,20 @@ final class NativeSongs {
                 }
                 if(row==null||row.has("unplayableText")||!row.optBoolean("isPlayable",true))continue;
                 String id=row.optString("videoId");
-                if(!StationCatalog.validVideo(id)||id.equals(videoId))continue;
-                JSONObject nav=row.optJSONObject("navigationEndpoint");
-                JSONObject watch=nav==null?null:nav.optJSONObject("watchEndpoint");
-                JSONObject config=watch==null?null:watch.optJSONObject("watchEndpointMusicSupportedConfigs");
-                JSONObject music=config==null?null:config.optJSONObject("watchEndpointMusicConfig");
-                String type=music==null?"":music.optString("musicVideoType");
+                if(!StationCatalog.validVideo(id))continue;
+                String type=musicType(row.optJSONObject("navigationEndpoint"));
                 if(!"MUSIC_VIDEO_TYPE_ATV".equals(type)&&!"MUSIC_VIDEO_TYPE_OMV".equals(type))continue;
                 String title=text(row.optJSONObject("title"));
                 String artist=artists(row.optJSONObject("longBylineText"));
                 if(artist.isEmpty())artist=artists(row.optJSONObject("shortBylineText"));
-                if(!title.isEmpty()&&!artist.isEmpty())result.putIfAbsent(id,new Match(id,title,artist));
+                if(!title.isEmpty()&&!artist.isEmpty()){
+                    Match match=new Match(id,title,artist,type,seconds(text(row.optJSONObject("lengthText"))));
+                    if(id.equals(videoId))seed=match;else result.putIfAbsent(id,match);
+                }
             }
-            if(!result.isEmpty())break;
+            if(seed!=null&&!result.isEmpty())break;
         }
-        return new ArrayList<>(result.values());
+        return new RadioPage(seed,new ArrayList<>(result.values()));
     }
     private static String text(JSONObject value){
         if(value==null)return "";
@@ -196,7 +238,8 @@ final class NativeSongs {
         }
     }
     static String queueUrl(List<String> ids)throws Exception{
-        if(ids.isEmpty()||ids.size()>25)throw new IOException("Invalid queue size");
+        if(Thread.currentThread().isInterrupted())throw new InterruptedException();
+        if(ids.isEmpty()||ids.size()>25||new HashSet<>(ids).size()!=ids.size())throw new IOException("Invalid queue size or duplicate ID");
         for(String id:ids)if(!StationCatalog.validVideo(id))throw new IOException("Invalid song ID");
         if(ids.size()==1)return "https://music.youtube.com/watch?v="+ids.get(0);
         // Same public temporary-playlist route used by Morphe music links. No account write.
@@ -210,7 +253,8 @@ final class NativeSongs {
             if(location==null)throw new IOException("Missing playlist redirect");
             Uri redirect=Uri.parse(new URL(new URL("https://www.youtube.com"),location).toString());
             String host=redirect.getHost();
-            if(!"https".equals(redirect.getScheme())||!("www.youtube.com".equals(host)
+            if(!"https".equals(redirect.getScheme())||redirect.getUserInfo()!=null||
+                (redirect.getPort()!=-1&&redirect.getPort()!=443)||!("www.youtube.com".equals(host)
                 ||"youtube.com".equals(host)||"music.youtube.com".equals(host)))throw new IOException("Unexpected redirect");
             String list=redirect.getQueryParameter("list");
             if(list==null||!list.matches("(?:TL|PL|OLAK5uy_)[A-Za-z0-9_-]{8,180}"))
