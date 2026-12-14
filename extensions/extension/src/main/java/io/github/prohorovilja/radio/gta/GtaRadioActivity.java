@@ -94,7 +94,7 @@ public final class GtaRadioActivity extends Activity {
         if(has)actions.add("Open saved playlist");
         if(StationSources.spotify(s.id)!=null)actions.add("Open station via Morphe music links");
         if(StationSources.mix(s.id)!=null)actions.add("Open public fan mix in YouTube Music");
-        if(StationSources.hasTracklist(s))actions.add("Browse credited songs");
+        if(StationSources.hasTracklist(s)){actions.add("Browse credited songs");actions.add("Play remembered song matches");}
         actions.addAll(Arrays.asList("Find station playlists","Find radio mixes",
             has?"Change saved playlist":"Save a YouTube Music playlist"));
         if(has)actions.add("Remove saved playlist");
@@ -109,6 +109,7 @@ public final class GtaRadioActivity extends Activity {
             else if(choice.equals("Open public fan mix in YouTube Music"))
                 openNative(new Intent(Intent.ACTION_VIEW,Uri.parse(StationSources.mix(s.id))));
             else if(choice.equals("Browse credited songs"))browseCredits(s);
+            else if(choice.equals("Play remembered song matches"))playRemembered(s);
             else if(choice.equals("Find station playlists"))searchNative(s.query);
             else if(choice.equals("Find radio mixes"))searchNative(s.mixQuery());
             else if(choice.equals("Remove saved playlist")){prefs.edit().remove(s.id).apply();render();}
@@ -226,12 +227,82 @@ public final class GtaRadioActivity extends Activity {
         dialog.show();
     }
     private void chooseSong(CreditedTracks.Song track){
-        String[] options={"Find exact native song (like and save in player)","Search YouTube Music","Open adaptive radio from this song"};
+        String saved=remembered(track);
+        List<String> options=new ArrayList<>();
+        if(saved!=null){options.add("Open remembered native song");options.add("Forget remembered match");}
+        options.addAll(Arrays.asList("Find exact native song (like and save in player)","Search YouTube Music","Open adaptive radio from this song"));
+        String[] labels=options.toArray(new String[0]);
         new AlertDialog.Builder(this).setTitle(track.fullLabel())
-            .setItems(options,(d,i)->{
-                if(i==2){openAdaptive(track);return;}
-                if(i==0&&NativeSongs.available())resolveOne(track);else searchNative(track.artist+" "+track.title);
+            .setItems(labels,(d,i)->{
+                String choice=labels[i];
+                if(choice.equals("Open remembered native song")){openNative(new Intent(Intent.ACTION_VIEW,Uri.parse("https://music.youtube.com/watch?v="+saved)));return;}
+                if(choice.equals("Forget remembered match")){prefs.edit().remove(matchKey(track)).apply();chooseSong(track);return;}
+                if(choice.equals("Open adaptive radio from this song")){openAdaptive(track);return;}
+                if(choice.startsWith("Find exact")&&NativeSongs.available())resolveOne(track);else searchNative(track.artist+" "+track.title);
             }).setNegativeButton("Cancel",null).show();
+    }
+    private static String matchKey(CreditedTracks.Song song){
+        // Hash exact credit strings, not untrusted input paths or fuzzy aliases.
+        try{
+            byte[] digest=java.security.MessageDigest.getInstance("SHA-256").digest(
+                (song.artist+((char)0)+song.title).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            StringBuilder key=new StringBuilder("match_");
+            for(byte b:digest)key.append(String.format(Locale.ROOT,"%02x",b&255));
+            return key.toString();
+        }catch(java.security.NoSuchAlgorithmException e){throw new IllegalStateException(e);}
+    }
+    private String remembered(CreditedTracks.Song song){
+        String id=prefs.getString(matchKey(song),"");
+        return StationCatalog.validVideo(id)?id:null;
+    }
+    private void remember(CreditedTracks.Song song,String id){
+        if(!StationCatalog.validVideo(id))return;
+        String key=matchKey(song);
+        if(!prefs.contains(key)){
+            int count=0;
+            for(String name:prefs.getAll().keySet())if(name.startsWith("match_"))count++;
+            if(count>=1600){
+                Toast.makeText(this,"Local song match storage is full. Forget an old match first.",Toast.LENGTH_LONG).show();return;
+            }
+        }
+        prefs.edit().putString(key,id).apply();
+    }
+    private void playRemembered(StationCatalog.Station station){
+        runRequest("Read remembered station matches",()->{
+            List<CreditedTracks.Song> credits=CreditedTracks.forStation(station);
+            Set<String> ids=new LinkedHashSet<>();
+            int matched=0;
+            for(CreditedTracks.Song song:credits){
+                String id=remembered(song);
+                if(id!=null){matched++;ids.add(id);}
+            }
+            List<String> ordered=new ArrayList<>(ids);
+            int coverage=matched;
+            return ()->{
+                if(ordered.isEmpty()){
+                    new AlertDialog.Builder(this).setMessage("No remembered matches. Choose individual recordings or remember a reviewed batch first.")
+                        .setPositiveButton("Browse station",(d,w)->showCreditedSongs(station,credits)).setNegativeButton("Close",null).show();return;
+                }
+                new AlertDialog.Builder(this).setTitle(station.name+" • "+coverage+"/"+credits.size()+" credits remembered")
+                    .setItems(new String[]{"Credit order","Shuffle remembered recordings"},(d,i)->{
+                        if(i==1)Collections.shuffle(ordered);
+                        int n=(ordered.size()+24)/25;
+                        String[] parts=new String[n];
+                        for(int j=0;j<n;j++)parts[j]="Tracks "+(j*25+1)+"–"+Math.min(ordered.size(),(j+1)*25)+" of "+ordered.size();
+                        new AlertDialog.Builder(this).setTitle("Play saved song IDs")
+                            .setItems(parts,(x,j)->playSavedIds(new ArrayList<>(ordered.subList(j*25,Math.min(ordered.size(),(j+1)*25)))))
+                            .setNegativeButton("Cancel",null).show();
+                    }).setNegativeButton("Cancel",null).show();
+            };
+        },()->Toast.makeText(this,"Could not load station credits.",Toast.LENGTH_LONG).show());
+    }
+    private void playSavedIds(List<String> ids){
+        runRequest("Prepare remembered tracks",()->{
+            String url=NativeSongs.queueUrl(ids);
+            return ()->new AlertDialog.Builder(this).setMessage("Open "+ids.size()+" remembered native song IDs? Availability is not guaranteed.")
+                .setPositiveButton("Play",(d,w)->openNative(new Intent(Intent.ACTION_VIEW,Uri.parse(url))))
+                .setNegativeButton("Cancel",null).show();
+        },()->Toast.makeText(this,"Could not create native queue.",Toast.LENGTH_LONG).show());
     }
     private void openAdaptive(CreditedTracks.Song song){
         Intent intent=new Intent(this,AdaptiveRadioActivity.class)
@@ -250,8 +321,14 @@ public final class GtaRadioActivity extends Activity {
                 String[] labels=new String[matches.size()];
                 for(int i=0;i<labels.length;i++)labels[i]=matches.get(i).label()+" ["+matches.get(i).id+"]";
                 new AlertDialog.Builder(this).setTitle("Choose metadata match (availability unverified)")
-                    .setItems(labels,(d,i)->openNative(new Intent(Intent.ACTION_VIEW,
-                        Uri.parse("https://music.youtube.com/watch?v="+matches.get(i).id))))
+                    .setItems(labels,(d,i)->{
+                        NativeSongs.Match selected=matches.get(i);
+                        new AlertDialog.Builder(this).setTitle(selected.label())
+                            .setMessage("Remember this metadata match locally? It does not change YouTube Music likes or certify the exact recording master.")
+                            .setPositiveButton("Remember and open",(x,w)->{remember(song,selected.id);openNative(new Intent(Intent.ACTION_VIEW,Uri.parse("https://music.youtube.com/watch?v="+selected.id)));})
+                            .setNeutralButton("Open only",(x,w)->openNative(new Intent(Intent.ACTION_VIEW,Uri.parse("https://music.youtube.com/watch?v="+selected.id))))
+                            .setNegativeButton("Cancel",null).show();
+                    })
                     .setNeutralButton("Search instead",(d,w)->searchNative(song.label()))
                     .setNegativeButton("Cancel",null).show();
             };
@@ -284,13 +361,16 @@ public final class GtaRadioActivity extends Activity {
             Set<String> ids=new LinkedHashSet<>();
             List<CreditedTracks.Song> missing=new ArrayList<>();
             int duplicateCredits=0;
+            java.util.Map<CreditedTracks.Song,String> resolved=new java.util.LinkedHashMap<>();
             long deadline=System.nanoTime()+90_000_000_000L;
             for(CreditedTracks.Song song:songs){
                 if(Thread.currentThread().isInterrupted())throw new InterruptedException();
+                String known=remembered(song);
+                if(known!=null){resolved.put(song,known);if(!ids.add(known))duplicateCredits++;continue;}
                 if(System.nanoTime()-deadline>=0){missing.add(song);continue;}
                 try{
                     List<NativeSongs.Match> matches=NativeSongs.find(song.artist,song.title);
-                    if(matches.size()==1){if(!ids.add(matches.get(0).id))duplicateCredits++;}else missing.add(song);
+                    if(matches.size()==1){String id=matches.get(0).id;resolved.put(song,id);if(!ids.add(id))duplicateCredits++;}else missing.add(song);
                 }catch(Exception|LinkageError e){
                     if(Thread.currentThread().isInterrupted())throw new InterruptedException();
                     missing.add(song);
@@ -304,11 +384,22 @@ public final class GtaRadioActivity extends Activity {
             int duplicates=duplicateCredits;
             return ()->new AlertDialog.Builder(this).setTitle(station.name)
                 .setMessage(ordered.size()+" distinct song IDs matched; "+missing.size()+" unresolved or ambiguous credits; "+duplicates+" duplicate recording IDs. Playback availability is not verified. Open the native queue to like songs or use library controls.")
-                .setPositiveButton("Play native queue",(d,w)->openNative(new Intent(Intent.ACTION_VIEW,Uri.parse(url))))
+                .setPositiveButton("Review / play",(d,w)->reviewBatch(url,resolved))
                 .setNeutralButton("Review unmatched",(d,w)->showCreditedSongs(station,missing))
                 .setNegativeButton("Cancel",null).show();
         },()->new AlertDialog.Builder(this).setMessage("Native queue could not be built. No existing queue was modified.")
             .setPositiveButton("Review songs",(d,w)->showCreditedSongs(station,songs)).setNegativeButton("Close",null).show());
+    }
+    private void reviewBatch(String url,java.util.Map<CreditedTracks.Song,String> resolved){
+        List<String> labels=new ArrayList<>();
+        for(java.util.Map.Entry<CreditedTracks.Song,String> entry:resolved.entrySet())labels.add(entry.getKey().label()+" ["+entry.getValue()+"]");
+        new AlertDialog.Builder(this).setTitle("Review matched recordings")
+            .setItems(labels.toArray(new String[0]),(d,i)->reviewBatch(url,resolved))
+            .setPositiveButton("Play",(d,w)->openNative(new Intent(Intent.ACTION_VIEW,Uri.parse(url))))
+            .setNeutralButton("Remember & play",(d,w)->{
+                for(java.util.Map.Entry<CreditedTracks.Song,String> entry:resolved.entrySet())remember(entry.getKey(),entry.getValue());
+                openNative(new Intent(Intent.ACTION_VIEW,Uri.parse(url)));
+            }).setNegativeButton("Cancel",null).show();
     }
     private interface RequestWork {Runnable run()throws Exception;}
     private void runRequest(String title,RequestWork work,Runnable failure){
