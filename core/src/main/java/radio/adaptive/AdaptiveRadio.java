@@ -31,7 +31,10 @@ public final class AdaptiveRadio {
         }
         private boolean stationMember(Track t) {
             for(Track credit:station) {
-                if(credit.playable()&&sameRecording(credit,t))return true;
+                boolean sameId=credit.videoId.equals(t.videoId);
+                boolean sameMbid=!credit.recordingId.isEmpty()&&!t.recordingId.isEmpty()&&
+                    norm(credit.recordingId).equals(norm(t.recordingId));
+                if(credit.playable()&&(sameId||sameMbid)&&sameRecording(credit,t))return true;
             }
             return false;
         }
