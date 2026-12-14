@@ -12,6 +12,7 @@ public final class AndroidJsonTransport implements ProviderCatalog.JsonTransport
     private static final Set<String> HOSTS=new HashSet<>(Arrays.asList(
         "ws.audioscrobbler.com","api.listenbrainz.org","musicbrainz.org"));
     private static final int MAX_BYTES=1024*1024;
+    private static long nextMusicBrainzNanos;
     private final long deadlineNanos;
     public AndroidJsonTransport(long deadlineNanos){this.deadlineNanos=deadlineNanos;}
     private int timeout()throws IOException {
@@ -24,6 +25,7 @@ public final class AndroidJsonTransport implements ProviderCatalog.JsonTransport
         if(!"https".equals(url.getProtocol())||!HOSTS.contains(url.getHost())||
             (url.getPort()!=-1&&url.getPort()!=443)||url.getUserInfo()!=null)
             throw new IOException("Provider URL rejected");
+        if("musicbrainz.org".equals(url.getHost()))reserveMusicBrainzSlot();
         HttpsURLConnection c=(HttpsURLConnection)url.openConnection();
         try {
             c.setInstanceFollowRedirects(false);
@@ -44,6 +46,17 @@ public final class AndroidJsonTransport implements ProviderCatalog.JsonTransport
             }
             return object(new JSONObject(new String(bytes.toByteArray(),StandardCharsets.UTF_8)),0);
         }finally{c.disconnect();}
+    }
+    private void reserveMusicBrainzSlot()throws Exception{
+        synchronized(AndroidJsonTransport.class){
+            timeout();
+            long wait=nextMusicBrainzNanos-System.nanoTime();
+            if(wait>0){
+                if(wait>=deadlineNanos-System.nanoTime())throw new InterruptedIOException("Request deadline");
+                java.util.concurrent.TimeUnit.NANOSECONDS.sleep(wait);
+            }
+            timeout();nextMusicBrainzNanos=System.nanoTime()+1_100_000_000L;
+        }
     }
     private static Object value(Object v,int depth)throws JSONException{
         if(depth>32)throw new JSONException("JSON nesting limit");
