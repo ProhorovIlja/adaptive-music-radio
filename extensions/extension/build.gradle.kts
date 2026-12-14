@@ -3,5 +3,7 @@ extension {
 }
 
 android {
-    namespace = "app.template.extension"
+    namespace = "io.github.prohorovilja.radio"
+    sourceSets.getByName("main").java.srcDir(rootProject.file("core/src/main/java"))
+    sourceSets.getByName("main").java.srcDir(rootProject.file("android-adapter/src/main/java"))
 }
