@@ -13,6 +13,9 @@ import android.widget.*;
 import android.text.TextWatcher;
 import android.text.Editable;
 import java.util.Locale;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
 
 /** Private, in-app directory. No audio extraction, scheduled refresh or external account access. */
 public final class GtaRadioActivity extends Activity {
@@ -81,18 +84,68 @@ public final class GtaRadioActivity extends Activity {
     private void showStation(StationCatalog.Station s){
         String saved=prefs.getString(s.id,"");
         boolean has=StationCatalog.validPlaylist(saved);
-        String[] options=has?new String[]{"Play saved playlist","Find station playlists","Find radio mixes","Change saved playlist","Remove saved playlist","Source / credits"}:
-            new String[]{"Find station playlists","Find radio mixes","Save a YouTube Music playlist","Source / credits"};
+        List<String> actions=new ArrayList<>();
+        if(has)actions.add("Open saved playlist");
+        if(StationSources.spotify(s.id)!=null)actions.add("Open station via Morphe music links");
+        if(StationSources.mix(s.id)!=null)actions.add("Open public fan mix in YouTube Music");
+        if(StationSources.hasTracklist(s))actions.add("Browse credited songs");
+        actions.addAll(Arrays.asList("Find station playlists","Find radio mixes",
+            has?"Change saved playlist":"Save a YouTube Music playlist"));
+        if(has)actions.add("Remove saved playlist");
+        actions.add("Source / credits");
+        String[] options=actions.toArray(new String[0]);
         new AlertDialog.Builder(this).setTitle(s.name).setItems(options,(dialog,index)->{
             String choice=options[index];
-            if(choice.equals("Play saved playlist"))openNative(new Intent(Intent.ACTION_VIEW,
+            if(choice.equals("Open saved playlist"))openNative(new Intent(Intent.ACTION_VIEW,
                 Uri.parse("https://music.youtube.com/playlist?list="+saved)));
+            else if(choice.equals("Open station via Morphe music links"))openSpotifyStation(s);
+            else if(choice.equals("Open public fan mix in YouTube Music"))
+                openNative(new Intent(Intent.ACTION_VIEW,Uri.parse(StationSources.mix(s.id))));
+            else if(choice.equals("Browse credited songs"))browseCredits(s);
             else if(choice.equals("Find station playlists"))searchNative(s.query);
             else if(choice.equals("Find radio mixes"))searchNative(s.mixQuery());
             else if(choice.equals("Remove saved playlist")){prefs.edit().remove(s.id).apply();render();}
             else if(choice.equals("Source / credits"))openExternal(s.source);
             else editPlaylist(s,saved);
         }).setNegativeButton("Cancel",null).show();
+    }
+    private void openSpotifyStation(StationCatalog.Station s){
+        new AlertDialog.Builder(this).setTitle("Import community station playlist")
+            .setMessage("Uses Morphe's separate Open other music player links patch if installed. It resolves the playlist to YouTube Music songs; matches and availability may vary. Source: yxssxn's credits-based playlist.")
+            .setPositiveButton("Open",(d,w)->{
+                if(tryNative(new Intent(Intent.ACTION_VIEW,Uri.parse(StationSources.spotify(s.id)))))finish();
+                else new AlertDialog.Builder(this).setMessage("The music-links patch is not available in this app. Search the station instead.")
+                    .setPositiveButton("Search",(x,y)->searchNative(s.query)).setNegativeButton("Cancel",null).show();
+            }).setNegativeButton("Cancel",null).show();
+    }
+    private void browseCredits(StationCatalog.Station s){
+        AlertDialog loading=new AlertDialog.Builder(this).setTitle("Load credited songs")
+            .setMessage("Fetching public track metadata from GTA VI Radio (gta6radio.live), based on Rockstar's credits.")
+            .setNegativeButton("Cancel",null).create();
+        loading.show();
+        Thread request=new Thread(()->{
+            try {
+                List<String> tracks=CreditedTracks.forStation(s);
+                runOnUiThread(()->{
+                    if(isFinishing()||isDestroyed()||!loading.isShowing())return;
+                    loading.dismiss();
+                    if(tracks.isEmpty()){Toast.makeText(this,"No credited songs found for this station.",Toast.LENGTH_LONG).show();return;}
+                    String[] items=tracks.toArray(new String[0]);
+                    new AlertDialog.Builder(this).setTitle(s.name+" — "+items.length+" credited songs")
+                        .setItems(items,(d,i)->searchNative(items[i]))
+                        .setNegativeButton("Close",null).show();
+                });
+            }catch(Exception e){
+                runOnUiThread(()->{
+                    if(isFinishing()||isDestroyed()||!loading.isShowing())return;
+                    loading.dismiss();
+                    Toast.makeText(this,"Tracklist unavailable. Station search is still available.",Toast.LENGTH_LONG).show();
+                });
+            }
+        },"gta-credit-request");
+        loading.setOnCancelListener(d->request.interrupt());
+        loading.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener(v->{request.interrupt();loading.dismiss();});
+        request.start();
     }
     private void editPlaylist(StationCatalog.Station station,String current){
         EditText input=new EditText(this);input.setSingleLine(true);
@@ -142,9 +195,9 @@ public final class GtaRadioActivity extends Activity {
         else Toast.makeText(this,"This YouTube Music version cannot open the playlist internally.",Toast.LENGTH_LONG).show();
     }
     private void showSources(){
-        String[] names={"Rockstar: music and radio previews","Rockstar: official credits","Spotify: official GTA destination","Justice: official score"};
+        String[] names={"Rockstar: music and radio previews","Rockstar: official credits","Spotify: official GTA destination","Justice: official score","Community: credited tracks dataset","Community: station playlists"};
         String[] urls={"https://www.rockstargames.com/VI/music","https://www.rockstargames.com/VI/credits",
-            "https://newsroom.spotify.com/2026-11-20/grand-theft-auto-vi-spotify/","https://justice.lnk.to/gtaoriginalscoredigital"};
+            "https://newsroom.spotify.com/2026-11-20/grand-theft-auto-vi-spotify/","https://justice.lnk.to/gtaoriginalscoredigital",StationSources.DATA_ATTRIBUTION,StationSources.PLAYLIST_ATTRIBUTION};
         new AlertDialog.Builder(this).setTitle("Official sources — opens externally")
             .setItems(names,(d,i)->openExternal(urls[i])).setNegativeButton("Cancel",null).show();
     }
