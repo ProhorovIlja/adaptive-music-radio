@@ -10,6 +10,7 @@ From the repository root with JDK 17 or newer:
 mkdir -p out
 javac --release 8 -d out core/src/main/java/radio/adaptive/*.java core/src/test/java/radio/adaptive/*.java
 java -cp out radio.adaptive.AdaptiveRadioTest
+java -cp out radio.adaptive.ProviderCatalogTest
 ```
 
 ## Recommendation architecture
@@ -22,7 +23,11 @@ java -cp out radio.adaptive.AdaptiveRadioTest
 6. Only explicit RD radio playlist identifiers are eligible initially. Disabled by default. No ordinary playlist changes, no queue replacement, no removal, no playback interruption. Append at most five verified tracks via a native owner-executor transaction, with generation and request token checks. If native atomic validation is not possible, do not append.
 7. Test availability, version matching, stale sessions, playback, queue ownership and compatibility before any MPP release. Benchmark against native radio with user-consented evaluation: skip rate, completed tracks, repeated artists, novelty, resolution precision, latency and error rate. No superiority claim until evaluated.
 
+See [TEST-RESULTS.md](TEST-RESULTS.md) for the manually verified 25 assertions.
+
 ## Upstream integration findings
+
+Pinned research reference: Morphe main commit 38d767448dfaec76a5d4d8ef1a007f958bdcb8d9 (2026-12-14). The current queue ABI differs from the original PR, so do not build from the PR alone.
 
 - [Queue likes filter PR 4929](https://github.com/MorpheApp/morphe-patches/pull/4929): QueueEnqueueFingerprint, QueueStorageAbi, native queue executor, lane items, manual enqueue hook, playlist ID and video ID hooks.
 - [Music links PR 5978](https://github.com/MorpheApp/morphe-patches/pull/5978): QueueAddEndpoints.videoAtEnd, MusicLinksQueue.CommandResolver and serialized QueueAddEndpoint command construction. The endpoint only appends; immediate next-track replacement is not established.
