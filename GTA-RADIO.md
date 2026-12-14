@@ -5,8 +5,8 @@ Research snapshot: 2026-12-14. This is a separate, optional Morphe patch. It add
 ## What is implemented
 
 - 26 catalog entries: 20 main music stations, two hidden/community-listed entries, two talk stations and two soundtrack entries. These are directory entries, not a claim that the game has exactly 24 broadcast stations. Sources disagree on whether special mixes count as stations.
-- Station search and genre categories. Station playback uses existing YouTube Music playlist links saved by the user. Native search intents are attempted; if unsupported, the user can copy an exact query.
-- Saved playlists are local and optional. Native playback remains responsible for availability, audio, account, controls and background playback. Selecting a source link intentionally opens the relevant external site.
+- Station search and genre categories. Open saved native YouTube Music playlists; open four public community mixes; import 22 community station playlists using Morphe's separate music-links patch; browse credited songs using an on-demand public JSON request. Native search intents are attempted; if unsupported, the user can copy an exact query.
+- Saved playlists are local and optional. Credited-track metadata is requested only when the user chooses Browse credited songs; the successful response is cached in memory. It is not downloaded periodically. Native playback remains responsible for availability, audio, account, controls and background playback. Selecting a source link intentionally opens the relevant external site.
 - No downloaded or redistributed audio, extracted game assets, DJ recordings, artwork, hidden streams, automatic polling, or external credentials.
 - No claim of live/synchronized in-game radio or official station playlist availability. Search results may be fan-made. A user-saved playlist is not automatically certified as faithful.
 
@@ -21,7 +21,11 @@ Alternative community cross-reference: https://gta.guide/gta-6/soundtrack
 
 The community directory's YouTube Music playlist links could not be verified and are intentionally not bundled. The official Spotify editorial collection does not imply official audio streams for every station on YouTube Music. Station-specific source pages are used where the page URL was actually inspected; the remaining entries point to official credits.
 
+Community credit dataset: https://gta6radio.live/data (833 credited song entries as of November 23, 2026; source attribution: GTA VI Radio and Rockstar's credits). The JSON is requested from https://gta6radio.live/data/gta-6-radio.json. Community Spotify links: https://gist.github.com/yxssxn/0b245b4e79b9432de4af72e7abecff92. Mixes link to existing public YouTube uploads, not bundled audio. Their current regional playability and fidelity are not verified.
+
 ## Build and verification
+
+Static inspection: 26 unique station/directory IDs; 22 Spotify playlist links with syntactically valid 22-character IDs, four YouTube video IDs with syntactically valid 11-character IDs, and all mappings correspond to directory entries. These are structural checks only; no Java/Android compilation or device test was run for this new patch.
 
 Morphe upstream reference: 38d767448dfaec76a5d4d8ef1a007f958bdcb8d9.
 The implementation uses the template's extension bundle and Morphe resource XML APIs. It does not import Morphe's internal navigation/settings classes or mutate its native queue. The original settings XML is the entry point; a future navigation tab can be added after native compatibility is established.
