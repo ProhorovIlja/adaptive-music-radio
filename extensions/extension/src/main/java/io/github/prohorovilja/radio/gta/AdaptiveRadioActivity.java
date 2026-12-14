@@ -22,7 +22,7 @@ import radio.adaptive.NativeLink;
  */
 public final class AdaptiveRadioActivity extends Activity {
     private static final String[] MODES={"Balanced","Familiar","Discovery"};
-    private EditText artist,title,key,link;
+    private EditText artist,title,key,link,listenBrainz;
     private CheckBox avoidRecent,widePool;
     private Spinner mode;
     private SharedPreferences prefs;
@@ -59,8 +59,10 @@ public final class AdaptiveRadioActivity extends Activity {
         key=new EditText(this);key.setSingleLine(true);
         key.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
         key.setHint("Optional Last.fm API key (this session only)");key.setSaveEnabled(false);form.addView(key);
+        listenBrainz=new EditText(this);listenBrainz.setSingleLine(true);listenBrainz.setHint("Optional public ListenBrainz username");
+        listenBrainz.setSaveEnabled(false);form.addView(listenBrainz);
         TextView privacy=new TextView(this);
-        privacy.setText("Providing a Last.fm key sends the seed artist and title to Last.fm. Native candidate requests use Morphe's public web music search, not your signed-in library.");
+        privacy.setText("Providing a Last.fm key sends the seed artist and title to Last.fm. A ListenBrainz username requests its public recommendations and MusicBrainz metadata. Native candidates use Morphe's public web search, not your signed-in library.");
         form.addView(privacy);
         Button start=new Button(this);start.setText("Find seed and build radio");
         start.setOnClickListener(v->findSeed());form.addView(start);
@@ -84,6 +86,8 @@ public final class AdaptiveRadioActivity extends Activity {
                 .setPositiveButton("Close",null).show();return;
         }
         String apiKey=key.getText().toString().trim();
+        String lb=listenBrainz.getText().toString().trim();
+        if(lb.length()>128||apiKey.length()>128){message("Provider input is too long.");return;}
         int choice=mode.getSelectedItemPosition();
         boolean expand=widePool.isChecked();
         List<AdaptiveRadio.Track> recent=avoidRecent.isChecked()?loadRecent():Collections.emptyList();
@@ -93,7 +97,7 @@ public final class AdaptiveRadioActivity extends Activity {
                 return ()->{
                     if(page.seed==null){message("The native radio response did not identify this song. Enter its artist and title instead.");return;}
                     new AlertDialog.Builder(this).setTitle("Build radio from "+page.seed.label())
-                        .setPositiveButton("Build",(d,w)->build(page.seed,apiKey,choice,page,expand,recent))
+                        .setPositiveButton("Build",(d,w)->build(page.seed,apiKey,lb,choice,page,expand,recent))
                         .setNegativeButton("Cancel",null).show();
                 };
             },()->message("Could not read the shared song. Try artist and title."));
@@ -106,7 +110,7 @@ public final class AdaptiveRadioActivity extends Activity {
                 String[] labels=new String[matches.size()];
                 for(int i=0;i<labels.length;i++)labels[i]=matches.get(i).label()+" ["+matches.get(i).id+"]";
                 new AlertDialog.Builder(this).setTitle("Choose the seed recording")
-                    .setItems(labels,(d,i)->build(matches.get(i),apiKey,choice,null,expand,recent))
+                    .setItems(labels,(d,i)->build(matches.get(i),apiKey,lb,choice,null,expand,recent))
                     .setNegativeButton("Cancel",null).show();
             };
         },()->message("Seed lookup failed. Native playback was not changed."));
@@ -115,7 +119,7 @@ public final class AdaptiveRadioActivity extends Activity {
         // Metadata and ID from music results; server playback/region checks remain authoritative.
         return new AdaptiveRadio.Track(m.id,m.artist,m.title,"","",m.seconds,true,.90,null);
     }
-    private void build(NativeSongs.Match selected,String apiKey,int choice,NativeSongs.RadioPage prefetched,
+    private void build(NativeSongs.Match selected,String apiKey,String lb,int choice,NativeSongs.RadioPage prefetched,
                        boolean expand,List<AdaptiveRadio.Track> recent){
         request("Build recommendations",()->{
             AdaptiveRadio.Track seed=track(selected);
@@ -154,6 +158,29 @@ public final class AdaptiveRadioActivity extends Activity {
                         }catch(Exception|LinkageError ex){if(Thread.currentThread().isInterrupted())throw new InterruptedException();}
                     }
                 }catch(Exception|LinkageError ex){if(Thread.currentThread().isInterrupted())throw new InterruptedException();}
+            }
+            if(!lb.isEmpty()&&!Thread.currentThread().isInterrupted()){
+                long deadline=System.nanoTime()+25_000_000_000L;
+                AndroidJsonTransport transport=new AndroidJsonTransport(deadline);
+                try{
+                    for(ProviderCatalog.Hint hint:ProviderCatalog.listenBrainz(transport,lb,6)){
+                        if(Thread.currentThread().isInterrupted()||System.nanoTime()-deadline>=0)break;
+                        try{
+                            ProviderCatalog.RecordingMetadata meta=ProviderCatalog.musicBrainzRecording(transport,hint.mbid);
+                            if(meta==null)continue;
+                            List<NativeSongs.Match> matches=NativeSongs.find(meta.artist,meta.title);
+                            List<NativeSongs.Match> durationMatches=new ArrayList<>();
+                            for(NativeSongs.Match m:matches)if(m.seconds>0&&Math.abs(m.seconds-meta.seconds)<=
+                                Math.max(5,meta.seconds*.035))durationMatches.add(m);
+                            if(durationMatches.size()==1){
+                                // Do not assign the provider MBID to a YouTube ID merely from metadata.
+                                // This is a conservative candidate, not an independently proven master.
+                                candidates.add(new AdaptiveRadio.Candidate(track(durationMatches.get(0)),hint.source,hint.rank+15,Double.NaN));
+                                externalCount++;
+                            }
+                        }catch(Exception|LinkageError e){if(Thread.currentThread().isInterrupted())throw new InterruptedException();}
+                    }
+                }catch(Exception|LinkageError e){if(Thread.currentThread().isInterrupted())throw new InterruptedException();}
             }
             if(Thread.currentThread().isInterrupted())throw new InterruptedException();
             AdaptiveRadio.Mode selectedMode=choice==1?AdaptiveRadio.Mode.FAMILIAR:
