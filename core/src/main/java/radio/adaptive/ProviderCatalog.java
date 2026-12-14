@@ -14,7 +14,7 @@ public final class ProviderCatalog {
     }
     public interface Resolver {
         // Native search + identity and regional availability validation.
-        // Return only results whose metadata was actually verified.
+        // Return only results whose metadata was actually verified; enforce the request deadline.
         List<AdaptiveRadio.Track> resolve(Hint hint) throws Exception;
     }
     public static final class Hint {
@@ -89,6 +89,8 @@ public final class ProviderCatalog {
                             t.version,0,false,0,null);
                         // Version is not assumed to be verified by this call; it is the resolver's contract.
                         if(!AdaptiveRadio.sameRecording(expected,t))continue;
+                        if(!hasId && !t.version.isEmpty() && !t.version.equals("studio") &&
+                            !h.title.toLowerCase(Locale.ROOT).contains(t.version))continue;
                     } else if(!hasId)continue;
                     distinct.put(t.videoId,t);
                 }
