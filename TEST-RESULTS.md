@@ -47,3 +47,21 @@ PASS 8 context assertions
 | RadioContextTest.java | 70579eff59cdbcfb67bb921f7e5623a83f0c244f |
 
 Android SDK and Gradle dependencies were unavailable in the local environment, and direct GitHub DNS access from the build container failed. No Android compilation, live native lookup, MPP generation, patch application, or device testing took place. Core tests are not evidence of actual playback, account integration or superior recommendation quality. No CI was dispatched.
+
+## Current development round — 2026-12-14
+
+Locally compiled four exact source copies using OpenJDK 21.0.12.1 and `javac --release 8`. Git blob SHA values were compared against the repository. Results:
+
+```
+PASS 18 native link assertions
+PASS 12 credit match assertions
+```
+
+| File | Tested Git blob SHA |
+|---|---|
+| NativeLink.java | 04a785d4e95b58001a58686ecf33724e9d6171a0 |
+| NativeLinkTest.java | 3dc044bcdef2614f5971703f23eae852a3c8f641 |
+| CreditMatch.java | 9c8f0895d2c94a0ba52ed329dbae34cc470e3b8a |
+| CreditMatchTest.java | edfcd936b3e252157c3100faba81e9304e9da678 |
+
+These 30 assertions passed. The previous 33 assertions apply to the earlier tested blob hashes, not the latest modifications to AdaptiveRadio and ProviderCatalog. The full latest core, Android adapters, APK and MPP still require verification. No Android SDK or Gradle installation is available in this container; GitHub DNS access from the build environment failed. GitHub connector commits succeeded. No CI was dispatched.
