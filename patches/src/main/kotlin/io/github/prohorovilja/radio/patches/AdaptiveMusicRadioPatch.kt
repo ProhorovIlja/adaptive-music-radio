@@ -25,6 +25,19 @@ val adaptiveMusicRadioPatch = patch(
                 setAttribute("android:label", "Adaptive Music Radio")
                 setAttribute("android:theme", "@android:style/Theme.Material.NoActionBar")
             }
+            val shareActivity = "io.github.prohorovilja.radio.gta.RadioShareActivity"
+            check(app.children("activity").none { it.attribute("android:name") == shareActivity })
+            app.appendChild("activity") {
+                setAttribute("android:name", shareActivity)
+                setAttribute("android:exported", "true")
+                setAttribute("android:label", "Adaptive Music Radio")
+                setAttribute("android:theme", "@android:style/Theme.Material.Dialog.NoActionBar")
+                appendChild("intent-filter") {
+                    appendChild("action") { setAttribute("android:name", "android.intent.action.SEND") }
+                    appendChild("category") { setAttribute("android:name", "android.intent.category.DEFAULT") }
+                    appendChild("data") { setAttribute("android:mimeType", "text/plain") }
+                }
+            }
         }
     }
 
