@@ -46,6 +46,8 @@ public final class GtaRadioActivity extends Activity {
         ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,CATEGORIES);
         adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         selector.setAdapter(adapter);root.addView(selector);
+        Button allSongs=new Button(this);allSongs.setText("All credited songs — search across stations");
+        allSongs.setOnClickListener(v->browseAll(false));root.addView(allSongs);
         Button sources=new Button(this);sources.setText("Official sources and tracklists");
         sources.setOnClickListener(v->showSources());root.addView(sources);
         ScrollView scroll=new ScrollView(this);
@@ -125,6 +127,46 @@ public final class GtaRadioActivity extends Activity {
                     .setPositiveButton("Search",(x,y)->searchNative(s.query)).setNegativeButton("Cancel",null).show();
             }).setNegativeButton("Cancel",null).show();
     }
+    private void browseAll(boolean refresh){
+        runRequest(refresh?"Refresh public credits":"Load all credited songs",()->{
+            List<CreditedTracks.Song> songs=CreditedTracks.allSongs(refresh);
+            return ()->showAllSongs(songs);
+        },()->new AlertDialog.Builder(this).setMessage("Credits unavailable. Try again or use the station playlists.")
+            .setPositiveButton("Close",null).show());
+    }
+    private void showAllSongs(List<CreditedTracks.Song> tracks){
+        LinearLayout layout=new LinearLayout(this);layout.setOrientation(LinearLayout.VERTICAL);
+        layout.setPadding(dp(12),0,dp(12),0);
+        EditText search=new EditText(this);search.setSingleLine(true);search.setHint("Artist, song, station, DJ set");
+        layout.addView(search);
+        TextView count=new TextView(this);layout.addView(count);
+        ListView list=new ListView(this);layout.addView(list,new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,dp(360)));
+        List<CreditedTracks.Song> shown=new ArrayList<>();
+        ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_list_item_1,new ArrayList<>());
+        list.setAdapter(adapter);
+        Runnable refresh=()->{
+            shown.clear();adapter.setNotifyOnChange(false);adapter.clear();
+            String query=search.getText().toString().trim().toLowerCase(Locale.ROOT);
+            for(CreditedTracks.Song track:tracks)if(track.fullLabel().toLowerCase(Locale.ROOT).contains(query)){
+                shown.add(track);adapter.add(track.fullLabel());
+            }
+            adapter.notifyDataSetChanged();count.setText(shown.size()+" of "+tracks.size()+" credit entries");
+        };
+        search.addTextChangedListener(new TextWatcher(){
+            public void beforeTextChanged(CharSequence t,int a,int b,int c){}
+            public void onTextChanged(CharSequence t,int a,int b,int c){refresh.run();}
+            public void afterTextChanged(Editable e){}
+        });
+        refresh.run();
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("GTA VI — all credited songs")
+            .setView(layout).setNeutralButton("Refresh credits",(d,w)->browseAll(true))
+            .setNegativeButton("Close",null).create();
+        list.setOnItemClickListener((parent,view,position,id)->{
+            CreditedTracks.Song track=shown.get(position);dialog.dismiss();chooseSong(track);
+        });
+        dialog.show();
+    }
     private void browseCredits(StationCatalog.Station s){
         AlertDialog loading=new AlertDialog.Builder(this).setTitle("Load credited songs")
             .setMessage("Fetching public track metadata from GTA VI Radio (gta6radio.live), based on Rockstar's credits.")
@@ -162,10 +204,10 @@ public final class GtaRadioActivity extends Activity {
         ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_list_item_1,new ArrayList<>());
         list.setAdapter(adapter);
         Runnable refresh=()->{
-            shown.clear();adapter.clear();
+            shown.clear();adapter.setNotifyOnChange(false);adapter.clear();
             String q=search.getText().toString().toLowerCase(Locale.ROOT);
-            for(CreditedTracks.Song track:tracks)if(track.label().toLowerCase(Locale.ROOT).contains(q)){
-                shown.add(track);adapter.add(track.label());
+            for(CreditedTracks.Song track:tracks)if(track.fullLabel().toLowerCase(Locale.ROOT).contains(q)){
+                shown.add(track);adapter.add(track.label()+(track.guestSet.isEmpty()?"":" / "+track.guestSet));
             }
             adapter.notifyDataSetChanged();
         };
@@ -185,7 +227,7 @@ public final class GtaRadioActivity extends Activity {
     }
     private void chooseSong(CreditedTracks.Song track){
         String[] options={"Find exact native song (like and save in player)","Search YouTube Music","Open adaptive radio from this song"};
-        new AlertDialog.Builder(this).setTitle(track.label())
+        new AlertDialog.Builder(this).setTitle(track.fullLabel())
             .setItems(options,(d,i)->{
                 if(i==2){openAdaptive(track);return;}
                 if(i==0&&NativeSongs.available())resolveOne(track);else searchNative(track.artist+" "+track.title);
@@ -241,13 +283,14 @@ public final class GtaRadioActivity extends Activity {
         runRequest("Match up to "+songs.size()+" station songs",()->{
             Set<String> ids=new LinkedHashSet<>();
             List<CreditedTracks.Song> missing=new ArrayList<>();
+            int duplicateCredits=0;
             long deadline=System.nanoTime()+90_000_000_000L;
             for(CreditedTracks.Song song:songs){
                 if(Thread.currentThread().isInterrupted())throw new InterruptedException();
                 if(System.nanoTime()-deadline>=0){missing.add(song);continue;}
                 try{
                     List<NativeSongs.Match> matches=NativeSongs.find(song.artist,song.title);
-                    if(matches.size()==1)ids.add(matches.get(0).id);else missing.add(song);
+                    if(matches.size()==1){if(!ids.add(matches.get(0).id))duplicateCredits++;}else missing.add(song);
                 }catch(Exception|LinkageError e){
                     if(Thread.currentThread().isInterrupted())throw new InterruptedException();
                     missing.add(song);
@@ -258,8 +301,9 @@ public final class GtaRadioActivity extends Activity {
                 .setPositiveButton("Review songs",(d,w)->showCreditedSongs(station,songs)).setNegativeButton("Close",null).show();
             if(Thread.currentThread().isInterrupted())throw new InterruptedException();
             String url=NativeSongs.queueUrl(ordered);
+            int duplicates=duplicateCredits;
             return ()->new AlertDialog.Builder(this).setTitle(station.name)
-                .setMessage(ordered.size()+" distinct song IDs matched; "+missing.size()+" unresolved or ambiguous credits. Playback availability is not verified. Open the native queue to like songs or use library controls.")
+                .setMessage(ordered.size()+" distinct song IDs matched; "+missing.size()+" unresolved or ambiguous credits; "+duplicates+" duplicate recording IDs. Playback availability is not verified. Open the native queue to like songs or use library controls.")
                 .setPositiveButton("Play native queue",(d,w)->openNative(new Intent(Intent.ACTION_VIEW,Uri.parse(url))))
                 .setNeutralButton("Review unmatched",(d,w)->showCreditedSongs(station,missing))
                 .setNegativeButton("Cancel",null).show();
